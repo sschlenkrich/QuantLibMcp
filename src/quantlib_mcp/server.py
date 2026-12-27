@@ -1,299 +1,325 @@
-"""FastMCP server exposing QuantLib as coarse, stateless tools.
+"""FastMCP server exposing QuantLib through a session-based object repository.
 
-Design principles (visible throughout this module and the converters):
+Modeled on DiffFusionServerMcp.jl (see the README's "Design lineage"
+section): LLM clients create a session, post serialised payloads that BUILD
+QuantLib objects into the session repository under aliases, reference those
+objects via "{alias}" strings, and read computed values back with method
+calls. All tools return plain JSON; errors are coded, self-describing
+responses (see errors.py).
 
-- Coarse, stateless tools. Plain JSON values in, plain JSON out. LLMs never
-  hold QuantLib object references, and no tool depends on leftover process
-  state; tools needing an evaluation date set it on every call.
-- Self-describing errors. Every invalid enum string raises a ValueError that
-  enumerates the valid options, so an LLM client can self-correct without
-  human help.
+Design principles:
+- Explicit state, stateless calls. Repository state lives in named sessions
+  (session_id + alias), never in implicit process state; every BUILD and
+  method call re-sets the QuantLib evaluation date to today.
+- Self-describing errors. Invalid enum strings, unknown wrappers, unknown
+  references and unknown methods all produce messages that enumerate the
+  valid options, wrapped in coded error responses.
 
-Docstrings are the LLM-facing tool schema: they list example values for
-every enum-like parameter.
+Security note: BUILD resolves constructor expressions with eval() on the
+QuantLib module (builtins removed). Only expose this server to trusted
+clients; it is a local proof of concept, not a hardened deployment.
 """
 
-import QuantLib as ql
+from typing import Any
+
 from mcp.server.fastmcp import FastMCP
 
-from .converters import calendars as CAL
-from .converters import dates as D
-from .converters import daycounters as DC
-from .converters.calendars import qCalendar
-from .converters.dates import qBusinessDayConvention, qDate, qFrequency, qPeriod, xDate
-from .converters.daycounters import qDayCounter, xDayCounter
-from .converters.utilities import UNKNOWN_KEY, enum_value
+from . import operations, resources
+from .config import BUILD_OP, SERVE_RESOURCE_TOOLS
+from .errors import error_response
+from .repository import delete_repository, repository_session_id
 
 mcp = FastMCP("quantlib")
 
-QL_COMPOUNDING = {
-    "SIMPLE": ql.Simple,
-    "COMPOUNDED": ql.Compounded,
-    "CONTINUOUS": ql.Continuous,
-}
 
-QL_OPTIONTYPE = {
-    "CALL": ql.Option.Call,
-    "PUT": ql.Option.Put,
-}
-
-_VALID_CATEGORIES = {
-    "day_counter": DC.QL_DAYCOUNTER,
-    "calendar": CAL.QL_CALENDAR,
-    "frequency": D.QL_FREQUENCY,
-    "business_day_convention": D.QL_BUSINESSDAYCONVENTION,
-    "time_unit": D.QL_TIMEUNIT,
-    "weekday": D.QL_WEEKDAY,
-}
+# ----------------------------------------------------------------------------
+# Session management
+# ----------------------------------------------------------------------------
 
 
 @mcp.tool()
-def valid_values(category: str) -> dict:
-    """List the accepted strings for an enum-like tool parameter.
+def create_session() -> dict:
+    """Create a new object repository session.
 
-    Use this to discover valid inputs before calling the other tools.
-    Strings are case-insensitive; display names and shortcuts alias the
-    same underlying value (e.g. 'ACT/360', 'ACTUAL360' and 'ACTUAL/360'
-    are the same day counter).
+    Returns a unique session_id used for all subsequent repository
+    operations (post_object_tool, get_object_tool, call_method_tool, ...).
+    Sessions are in-memory and live until delete_session or server exit.
+    """
+    return {"session_id": repository_session_id()}
+
+
+@mcp.tool()
+def delete_session(session_id: str) -> dict:
+    """Delete a repository session and all its objects.
 
     Args:
-        category: One of: day_counter, calendar, frequency,
-            business_day_convention, time_unit, weekday.
-
-    Returns:
-        Dictionary with 'category' and the sorted list of accepted strings
-        under 'valid_values'.
+        session_id: the session ID to delete.
     """
-    key = category.strip().lower()
-    if key not in _VALID_CATEGORIES:
-        valid = ", ".join(sorted(_VALID_CATEGORIES))
-        raise ValueError(
-            f"Unknown category: {category!r}. Valid categories are: {valid}"
-        )
-    return {
-        "category": key,
-        "valid_values": sorted(k for k in _VALID_CATEGORIES[key] if k != UNKNOWN_KEY),
-    }
+    if delete_repository(session_id):
+        return {"deleted": True, "session_id": session_id}
+    return error_response("UnknownSessionId", session_id)
+
+
+# ----------------------------------------------------------------------------
+# Repository queries
+# ----------------------------------------------------------------------------
 
 
 @mcp.tool()
-def day_count(start_date: str, end_date: str, day_counter: str) -> int:
-    """Return the day count between two dates under a day-count convention.
+def list_aliases(session_id: str) -> dict:
+    """List all aliases and their object types in a session repository.
 
     Args:
-        start_date: ISO date 'YYYY-MM-DD', e.g. '2026-01-31'.
-        end_date: ISO date 'YYYY-MM-DD', e.g. '2027-01-31'.
-        day_counter: Day-count convention, e.g. 'ACT/360', 'ACT/365',
-            '30/360', 'ACTUALACTUAL'. Call valid_values('day_counter')
-            for the full list of accepted strings.
-
-    Returns:
-        The number of days between start_date and end_date as an integer.
+        session_id: the session ID.
     """
-    dc = qDayCounter(day_counter)
-    return int(dc.dayCount(qDate(start_date), qDate(end_date)))
+    return operations.list_aliases(session_id)
 
 
 @mcp.tool()
-def year_fraction(
-    start_date: str,
-    end_date: str,
-    day_counter: str,
-    ref_start_date: str | None = None,
-    ref_end_date: str | None = None,
-) -> float:
-    """Return the year fraction between two dates under a day-count convention.
+def get_object_tool(session_id: str, alias: str) -> dict:
+    """Get a single object by alias from a session repository.
+
+    Returns the posted payload echo plus the built object's typename
+    (QuantLib objects have no round-trip serialiser; the payload is the
+    serialised form). Use call_method_tool to read computed values off the
+    stored object.
 
     Args:
-        start_date: ISO date 'YYYY-MM-DD', e.g. '2026-01-31'.
-        end_date: ISO date 'YYYY-MM-DD', e.g. '2027-01-31'.
-        day_counter: Day-count convention, e.g. 'ACT/360', 'ACT/365',
-            '30/360', 'ACTUALACTUAL'. Call valid_values('day_counter')
-            for the full list of accepted strings.
-        ref_start_date: Optional reference start date (ISO 'YYYY-MM-DD')
-            for Act/Act ISMA; pass null to omit.
-        ref_end_date: Optional reference end date (ISO 'YYYY-MM-DD')
-            for Act/Act ISMA; pass null to omit.
-
-    Returns:
-        The year fraction as a float.
+        session_id: the session ID.
+        alias: the object alias (e.g. 'yc/USD:SOFR').
     """
-    dc = qDayCounter(day_counter)
-    ref_start = qDate(ref_start_date) if ref_start_date else ql.Date()
-    ref_end = qDate(ref_end_date) if ref_end_date else ql.Date()
-    return float(
-        dc.yearFraction(qDate(start_date), qDate(end_date), ref_start, ref_end)
-    )
+    return operations.get_object(session_id, alias)
 
 
 @mcp.tool()
-def is_business_day(calendar: str, date: str) -> bool:
-    """Check whether a date is a business day on a calendar.
+def get_objects_tool(session_id: str, aliases: list[str]) -> dict:
+    """Get multiple objects by their aliases. Returns the first error
+    encountered, else a map of alias to object.
 
     Args:
-        calendar: Calendar name, e.g. 'TARGET', 'GERMANY', 'NYSE', 'UK'.
-            Call valid_values('calendar') for the full list of accepted
-            strings.
-        date: ISO date 'YYYY-MM-DD', e.g. '2026-12-28'.
-
-    Returns:
-        True if the date is a business day on the calendar, False otherwise.
+        session_id: the session ID.
+        aliases: list of object aliases to retrieve.
     """
-    return bool(qCalendar(calendar).isBusinessDay(qDate(date)))
+    return operations.get_objects(session_id, aliases)
+
+
+# ----------------------------------------------------------------------------
+# Single-object and batch mutations
+# ----------------------------------------------------------------------------
 
 
 @mcp.tool()
-def adjust_date(calendar: str, date: str, convention: str = "FOLLOWING") -> dict:
-    """Adjust a date to a business day according to a convention.
-
-    Args:
-        calendar: Calendar name, e.g. 'TARGET', 'GERMANY', 'NYSE'.
-            Call valid_values('calendar') for the full list.
-        date: ISO date 'YYYY-MM-DD', e.g. '2026-12-27'.
-        convention: Business-day convention: FOLLOWING (default),
-            MODIFIEDFOLLOWING, PRECEDING, MODIFIEDPRECEDING, UNADJUSTED,
-            HALFMONTHMODIFIEDFOLLOWING, NEAREST.
-
-    Returns:
-        Dictionary {'input_date', 'adjusted_date'} with ISO date strings.
-    """
-    cal = qCalendar(calendar)
-    d = qDate(date)
-    adjusted = cal.adjust(d, qBusinessDayConvention(convention))
-    return {"input_date": xDate(d), "adjusted_date": xDate(adjusted)}
-
-
-@mcp.tool()
-def advance_date(
-    calendar: str,
-    date: str,
-    period: str,
-    convention: str = "FOLLOWING",
-    end_of_month: bool = False,
+def post_object_tool(
+    session_id: str,
+    alias: str,
+    object: Any,
+    override: bool = True,
+    operation: str = BUILD_OP,
 ) -> dict:
-    """Advance a date by a period, then adjust to a business day.
+    """Post an object to a session repository under an alias.
+
+    operation COPY stores the raw JSON value as-is. operation BUILD
+    (default) constructs a QuantLib object from the payload: 'constructor'
+    (a ql name like 'FlatForward', or a full expression like
+    'ql.ActualActual(ql.ActualActual.ISMA)') is called with the converted
+    'args'/'kwargs'. Argument values use typed wrappers, e.g.
+    {"$date": "2026-12-27"}, {"$daycounter": "ACT/365"},
+    {"$calendar": "TARGET"}, {"$today": true}, {"$optiontype": "CALL"},
+    {"$call": {...}} for inline nested objects; a plain string "{alias}"
+    references another object in the same session. See the resources
+    schema://payload-format, schema://workflow and example://black-scholes
+    (via get_resource_tool if your client lacks resource support).
 
     Args:
-        calendar: Calendar name, e.g. 'TARGET', 'GERMANY', 'NYSE'.
-            Call valid_values('calendar') for the full list.
-        date: ISO date 'YYYY-MM-DD', e.g. '2026-12-27'.
-        period: Period notation, e.g. '3M', '12M', '1Y', '6W', '90D'.
-        convention: Business-day convention: FOLLOWING (default),
-            MODIFIEDFOLLOWING, PRECEDING, MODIFIEDPRECEDING, UNADJUSTED,
-            HALFMONTHMODIFIEDFOLLOWING, NEAREST.
-        end_of_month: If true, result is the end of the month (default false).
-
-    Returns:
-        Dictionary {'input_date', 'period', 'result_date'}; dates are ISO
-        strings and 'period' echoes the normalized period notation.
+        session_id: the session ID.
+        alias: the alias to store the object under (e.g. 'yc/USD:SOFR').
+        object: the payload (BUILD) or raw JSON value (COPY).
+        override: whether to overwrite an existing alias (default true).
+        operation: COPY or BUILD (default BUILD).
     """
-    cal = qCalendar(calendar)
-    d = qDate(date)
-    p = qPeriod(period)
-    result = cal.advance(d, p, qBusinessDayConvention(convention), end_of_month)
-    return {"input_date": xDate(d), "period": str(p), "result_date": xDate(result)}
+    return operations.post_object(session_id, alias, object, override, operation)
 
 
 @mcp.tool()
-def flat_curve_discount(
-    rate: float,
-    years: float,
-    compounding: str = "COMPOUNDED",
-    frequency: str = "ANNUAL",
-    day_counter: str = "ACT/365",
+def post_objects_tool(
+    session_id: str,
+    aliases: list[str],
+    objects: list,
+    override: bool = True,
+    operation: str = BUILD_OP,
 ) -> dict:
-    """Return the discount factor of a flat interest rate for a year fraction.
-
-    Builds ql.InterestRate(rate, day_counter, compounding, frequency) and
-    evaluates its discount factor at the given year fraction.
+    """Post multiple objects. Aliases and objects must have the same length.
+    Each object is processed independently; results are returned per alias.
 
     Args:
-        rate: Interest rate as a decimal, e.g. 0.05 for 5%.
-        years: Year fraction, e.g. 2.0.
-        compounding: SIMPLE, COMPOUNDED (default) or CONTINUOUS.
-        frequency: Compounding frequency: ANNUAL (default), SEMIANNUAL,
-            QUARTERLY, MONTHLY, ... Call valid_values('frequency') for the
-            full list.
-        day_counter: Day-count convention, e.g. 'ACT/365' (default),
-            'ACT/360', '30/360'. Call valid_values('day_counter') for the
-            full list.
-
-    Returns:
-        Dictionary echoing the inputs plus 'discount_factor'.
+        session_id: the session ID.
+        aliases: list of aliases to store the objects under.
+        objects: list of payloads (same shape as post_object_tool's object).
+        override: whether to overwrite existing aliases (default true).
+        operation: COPY or BUILD (default BUILD).
     """
-    comp = enum_value(compounding, QL_COMPOUNDING, type_name="compounding")
-    freq = qFrequency(frequency)
-    dc = qDayCounter(day_counter)
-    ir = ql.InterestRate(float(rate), dc, comp, freq)
-    return {
-        "rate": float(rate),
-        "years": float(years),
-        "compounding": compounding.strip().upper(),
-        "frequency": frequency.strip().upper(),
-        "day_counter": xDayCounter(dc),
-        "discount_factor": float(ir.discountFactor(float(years))),
-    }
+    return operations.post_objects(session_id, aliases, objects, override, operation)
 
 
 @mcp.tool()
-def black_scholes_option(
-    option_type: str,
-    spot: float,
-    strike: float,
-    volatility: float,
-    risk_free_rate: float,
-    years: float,
-) -> dict:
-    """Price a European option in the Black-Scholes model (analytic engine).
-
-    Uses a BlackScholesProcess with a flat continuously-compounded risk-free
-    rate (Act/365) and BlackConstantVol on the NullCalendar (Act/365). The
-    evaluation date is set to today on every call; expiry is today plus
-    round(years * 365) days.
+def delete_object_tool(session_id: str, alias: str) -> dict:
+    """Delete an object by alias from a session repository.
 
     Args:
-        option_type: 'call' or 'put' (case-insensitive).
-        spot: Current underlying price, e.g. 100.0.
-        strike: Strike price, e.g. 100.0.
-        volatility: Annualized volatility as a decimal, e.g. 0.2 for 20%.
-        risk_free_rate: Continuously compounded annual risk-free rate as a
-            decimal, e.g. 0.05 for 5%.
-        years: Time to expiry in years, e.g. 1.0.
-
-    Returns:
-        Dictionary with the echoed inputs plus 'npv', 'delta', 'gamma',
-        'theta', 'vega' and 'expiry' (ISO date string).
+        session_id: the session ID.
+        alias: the object alias to delete.
     """
-    otype = enum_value(option_type, QL_OPTIONTYPE, type_name="option type")
-    today = ql.Date.todaysDate()
-    ql.Settings.instance().evaluationDate = today
-    dc = ql.Actual365Fixed()
-    expiry = today + int(round(float(years) * 365))
-    spot_handle = ql.QuoteHandle(ql.SimpleQuote(float(spot)))
-    curve = ql.FlatForward(
-        today, ql.QuoteHandle(ql.SimpleQuote(float(risk_free_rate))), dc
-    )
-    rate_handle = ql.YieldTermStructureHandle(curve)
-    vol = ql.BlackConstantVol(today, ql.NullCalendar(), float(volatility), dc)
-    vol_handle = ql.BlackVolTermStructureHandle(vol)
-    process = ql.BlackScholesProcess(spot_handle, rate_handle, vol_handle)
-    payoff = ql.PlainVanillaPayoff(otype, float(strike))
-    option = ql.VanillaOption(payoff, ql.EuropeanExercise(expiry))
-    option.setPricingEngine(ql.AnalyticEuropeanEngine(process))
-    return {
-        "option_type": option_type.strip().upper(),
-        "spot": float(spot),
-        "strike": float(strike),
-        "volatility": float(volatility),
-        "risk_free_rate": float(risk_free_rate),
-        "years": float(years),
-        "npv": float(option.NPV()),
-        "delta": float(option.delta()),
-        "gamma": float(option.gamma()),
-        "theta": float(option.theta()),
-        "vega": float(option.vega()),
-        "expiry": xDate(expiry),
-    }
+    return operations.delete_object(session_id, alias)
+
+
+@mcp.tool()
+def delete_objects_tool(session_id: str, aliases: list[str]) -> dict:
+    """Delete multiple objects by alias; results are returned per alias.
+
+    Args:
+        session_id: the session ID.
+        aliases: list of object aliases to delete.
+    """
+    return operations.delete_objects(session_id, aliases)
+
+
+# ----------------------------------------------------------------------------
+# Method calls on stored objects
+# ----------------------------------------------------------------------------
+
+
+@mcp.tool()
+def call_method_tool(
+    session_id: str,
+    alias: str,
+    method: str,
+    args: list | None = None,
+    kwargs: dict | None = None,
+) -> dict:
+    """Call a method on a stored object and return the JSON-ified result.
+
+    This is how computed values are read out of the repository: NPV, delta,
+    discount, yearFraction, dayCount, isBusinessDay, name, ... Arguments use
+    the same typed wrappers and "{alias}" references as BUILD payloads, so
+    e.g. setPricingEngine can receive {"$call": {"constructor":
+    "AnalyticEuropeanEngine", "args": ["{process/SPX}"]}}. Dates in results
+    are returned as ISO strings; day counters and calendars as their display
+    names. The evaluation date is set to today on every call. Unknown
+    methods raise an error listing the object's available attributes.
+
+    Args:
+        session_id: the session ID.
+        alias: the alias of the stored object.
+        method: the method name to call (e.g. 'NPV').
+        args: optional list of positional arguments (converted).
+        kwargs: optional object of keyword arguments (converted).
+    """
+    return operations.call_method(session_id, alias, method, args, kwargs)
+
+
+# ----------------------------------------------------------------------------
+# Introspection
+# ----------------------------------------------------------------------------
+
+
+@mcp.tool()
+def find_constructors(pattern: str) -> dict:
+    """Search public QuantLib constructor/function names using a regular
+    expression. Use this to discover valid 'constructor' values for
+    post_object_tool payloads. Patterns are case-sensitive Python regexes —
+    use '(?i)' for case-insensitive search.
+
+    Args:
+        pattern: a Python regular expression, e.g. '^FlatForward' or '(?i)curve'.
+    """
+    return operations.find_constructors(pattern)
+
+
+@mcp.tool()
+def explain_constructor(constructor: str) -> dict:
+    """Explain a QuantLib constructor: returns its kind (class/function/
+    object), signature when available, and docstring (SWIG classes document
+    their C++ overloads there). Use find_constructors first to discover
+    valid names.
+
+    Args:
+        constructor: the constructor name or expression, e.g. 'FlatForward'.
+    """
+    return operations.explain_constructor(constructor)
+
+
+# ----------------------------------------------------------------------------
+# Static resources (documentation for the LLM)
+# ----------------------------------------------------------------------------
+
+
+@mcp.resource("config://error-codes")
+def _resource_error_codes() -> str:
+    """Reference of all error codes and their meanings."""
+    return resources.resource_json("config://error-codes")
+
+
+@mcp.resource("config://success-codes")
+def _resource_success_codes() -> str:
+    """Reference of all success codes."""
+    return resources.resource_json("config://success-codes")
+
+
+@mcp.resource("config://operations")
+def _resource_operations() -> str:
+    """Available operations (COPY, BUILD) for post_object_tool."""
+    return resources.resource_json("config://operations")
+
+
+@mcp.resource("schema://payload-format")
+def _resource_payload_format() -> str:
+    """The BUILD payload format: constructor resolution, typed $-wrappers, {alias} references."""
+    return resources.resource_json("schema://payload-format")
+
+
+@mcp.resource("schema://workflow")
+def _resource_workflow() -> str:
+    """Recommended order for posting objects to build a complete workflow."""
+    return resources.resource_json("schema://workflow")
+
+
+@mcp.resource("example://black-scholes")
+def _resource_black_scholes() -> str:
+    """Working example: full Black-Scholes workflow payload sequence."""
+    return resources.resource_json("example://black-scholes")
+
+
+# ----------------------------------------------------------------------------
+# Optional resource bridge tools (clients without resource support)
+# ----------------------------------------------------------------------------
+
+if SERVE_RESOURCE_TOOLS:
+
+    @mcp.tool()
+    def list_resources_tool() -> dict:
+        """List the URIs of all static resources (config://, schema://,
+        example://) that can be read with get_resource_tool. Call this
+        first to discover the payload-format documentation, workflow and
+        examples. Mirrors MCP resources/list for clients without resource
+        support."""
+        return resources.list_resources()
+
+    @mcp.tool()
+    def get_resource_tool(uri: str) -> dict:
+        """Read a static resource by its URI, e.g. 'schema://payload-format',
+        'schema://workflow' or 'example://black-scholes'. Returns the same
+        content as the MCP resource with that URI. Call list_resources_tool
+        first to discover valid URIs.
+
+        Args:
+            uri: the resource URI.
+        """
+        return resources.get_resource(uri)
+
+
+# ----------------------------------------------------------------------------
+# Entry points
+# ----------------------------------------------------------------------------
 
 
 def main_stdio() -> None:

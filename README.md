@@ -2,21 +2,31 @@
 
 Proof of concept: exposes [QuantLib](https://www.quantlib.org/) to LLM clients
 via the [Model Context Protocol](https://modelcontextprotocol.io) (MCP), using
-the official MCP Python SDK (`FastMCP`).
+the official MCP Python SDK (`FastMCP`). The server is modeled on
+`DiffFusionServerMcp.jl`: LLM clients create a **session**, post serialised
+payloads that **BUILD QuantLib objects** into a session **object repository**
+under aliases, reference those objects via `"{alias}"` strings, and read
+computed values back with **method calls**.
 
 ## Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────┐
 │  Layer 1 — FastMCP tools (src/quantlib_mcp/server.py)    │
-│  @mcp.tool() functions; plain JSON in, plain JSON out;   │
-│  docstrings are the LLM-facing schema                    │
+│  session / repository / introspection tools; plain JSON  │
+│  in, plain JSON out; docstrings are the LLM-facing schema│
 ├─────────────────────────────────────────────────────────┤
-│  Layer 2 — converter core (src/quantlib_mcp/converters/) │
+│  Layer 2 — operations + serialization                    │
+│  (operations.py, serialization.py, repository.py,        │
+│  errors.py, resources.py — ports of the reference's      │
+│  src/lib and src/resources)                              │
+├─────────────────────────────────────────────────────────┤
+│  Layer 3 — converter core (src/quantlib_mcp/converters/) │
 │  string → QuantLib type dictionaries and functions       │
-│  (copied + adapted from the QuantLibXlOil fork)          │
+│  (copied + adapted from the QuantLibXlOil fork); used    │
+│  by the $-wrappers to convert payload arguments          │
 ├─────────────────────────────────────────────────────────┤
-│  Layer 3 — QuantLib (C++ core via the QuantLib Python    │
+│  Layer 4 — QuantLib (C++ core via the QuantLib Python    │
 │  bindings)                                               │
 └─────────────────────────────────────────────────────────┘
 ```
@@ -31,14 +41,16 @@ strings (`"YYYY-MM-DD"`); JSON in, JSON out.
 
 ## Design principles
 
-1. **Coarse, stateless tools.** Plain JSON values in, plain JSON out. LLMs
-   never hold QuantLib object references. No tool depends on leftover process
-   state; tools needing an evaluation date set it on every call.
-2. **Self-describing errors.** Every invalid enum string raises a `ValueError`
-   that enumerates the valid options, e.g.
-   `Unknown daycounter: 'ACT/252'. Valid values are: ACTUAL360, ACTUAL364, ...`
-   so an LLM client can self-correct without human help. The `valid_values`
-   tool lists the accepted strings per parameter category.
+1. **Explicit state, stateless calls.** Repository state lives in named
+   sessions (`session_id` + `alias`), never in implicit process state. Every
+   BUILD and every method call re-sets the QuantLib evaluation date to today,
+   so no tool depends on leftover process state.
+2. **Self-describing errors.** Invalid enum strings, unknown `$`-wrappers,
+   unknown `{alias}` references and unknown methods all produce messages that
+   enumerate the valid options — wrapped in coded error responses
+   (`{"error_code", "message"}`, codes ported from the reference server).
+   Converter `ValueError`s are wrapped into `BuildObjectError` (1007) with
+   their message preserved, plus a hint pointing at the introspection tools.
 
 ## Installation
 
@@ -80,62 +92,153 @@ For the HTTP transport, point the client at `http://127.0.0.1:8000/mcp`
 
 | Tool | Purpose |
 |------|---------|
-| `valid_values(category)` | Accepted strings for `day_counter`, `calendar`, `frequency`, `business_day_convention`, `time_unit`, `weekday` |
-| `day_count(start_date, end_date, day_counter)` | Day count between two ISO dates |
-| `year_fraction(start_date, end_date, day_counter, ref_start_date?, ref_end_date?)` | Year fraction; optional ref dates for Act/Act ISMA |
-| `is_business_day(calendar, date)` | Business-day check on a calendar |
-| `adjust_date(calendar, date, convention="FOLLOWING")` | Adjust to a business day; returns input/adjusted dates |
-| `advance_date(calendar, date, period, convention="FOLLOWING", end_of_month=false)` | Advance by a period (`'3M'`, `'1Y'`, ...), then adjust |
-| `flat_curve_discount(rate, years, compounding="COMPOUNDED", frequency="ANNUAL", day_counter="ACT/365")` | Discount factor of a flat `ql.InterestRate` |
-| `black_scholes_option(option_type, spot, strike, volatility, risk_free_rate, years)` | European option via `AnalyticEuropeanEngine`; returns npv, delta, gamma, theta, vega, expiry |
+| `create_session()` | Create a repository session; returns `session_id` |
+| `delete_session(session_id)` | Delete a session and all its objects |
+| `list_aliases(session_id)` | Alias → typename map of a session |
+| `get_object_tool(session_id, alias)` | Posted payload echo + built typename |
+| `get_objects_tool(session_id, aliases)` | Batch get |
+| `post_object_tool(session_id, alias, object, override=true, operation="BUILD")` | COPY (store raw JSON) or BUILD (construct a QuantLib object from the payload) |
+| `post_objects_tool(session_id, aliases, objects, ...)` | Batch post; results per alias |
+| `delete_object_tool(session_id, alias)` | Delete one object |
+| `delete_objects_tool(session_id, aliases)` | Batch delete |
+| `call_method_tool(session_id, alias, method, args?, kwargs?)` | Call a method on a stored object (NPV, delta, discount, adjust, ...); args use the same wrappers/references as BUILD |
+| `find_constructors(pattern)` | Regex-search public QuantLib constructor names |
+| `explain_constructor(constructor)` | Kind, signature (when available) and docstring of a constructor |
+| `list_resources_tool()` / `get_resource_tool(uri)` | Bridge tools (flag-gated, `config.SERVE_RESOURCE_TOOLS`) exposing the static resources to clients without resource support |
 
-All dates in/out are ISO strings; enum-like parameters are case-insensitive
-strings with display-name and shortcut aliases (e.g. `ACT/360` =
-`ACTUAL360` = `ACTUAL/360`).
+Static resources (also readable via MCP `resources/list` / `resources/read`):
+`config://error-codes`, `config://success-codes`, `config://operations`,
+`schema://payload-format`, `schema://workflow`, `example://black-scholes`.
 
-## Evaluation-date concurrency note
+## The repository payload format
 
-`black_scholes_option` sets `ql.Settings.instance().evaluationDate` to today
-**on every call**, so no tool depends on leftover state. However,
-`ql.Settings` is process-global mutable state: concurrent in-flight requests
-inside one server process share it. This is harmless while every tool sets
-the same value (today), but any future tool that accepts an explicit
-evaluation date must serialize access (e.g. with a lock) or pass dates
-explicitly instead of relying on the global setting.
+BUILD payloads look like:
+
+```json
+{
+  "typename": "QuantLib.FlatForward",
+  "constructor": "FlatForward",
+  "args": [{"$today": true}, 0.05, {"$daycounter": "ACT/365"}]
+}
+```
+
+- `constructor` (required): a simple name is resolved as `ql.<name>`; any
+  other string is evaluated as a Python expression in a namespace containing
+  `ql` and the converter functions (builtins removed), e.g.
+  `"ql.ActualActual(ql.ActualActual.ISMA)"`.
+- Argument values are converted recursively:
+
+| Wrapper | Converts to | Example |
+|---------|-------------|---------|
+| `$date` | `ql.Date` (ISO) | `{"$date": "2026-12-27"}` |
+| `$today` | `ql.Date.todaysDate()` | `{"$today": true}` |
+| `$period` | `ql.Period` | `{"$period": "3M"}` |
+| `$daycounter` | `ql.DayCounter` | `{"$daycounter": "ACT/365"}` |
+| `$calendar` | `ql.Calendar` | `{"$calendar": "TARGET"}` |
+| `$frequency` / `$timeunit` / `$weekday` / `$bdc` | ql enums | `{"$bdc": "FOLLOWING"}` |
+| `$compounding` | SIMPLE/COMPOUNDED/CONTINUOUS | `{"$compounding": "CONTINUOUS"}` |
+| `$optiontype` | CALL/PUT | `{"$optiontype": "CALL"}` |
+| `$call` | nested BUILD (inline, not stored) | handles, payoffs, exercises |
+
+- A plain string `"{alias}"` resolves to the object stored under that alias
+  in the same session at BUILD/call time — post objects in dependency order.
+- Plain scalars, lists and dicts pass through (recursively converted).
+- GET returns the posted payload echo plus the built object's typename:
+  QuantLib's SWIG objects have no round-trip serialiser like DiffFusion.jl's,
+  so the payload **is** the serialised form. Use `call_method_tool` to read
+  computed values (dates come back as ISO strings, day counters and
+  calendars as display names).
+
+### Example workflow (Black-Scholes)
+
+1. `create_session` → `sid`
+2. post `spot` = `{"constructor": "SimpleQuote", "args": [100.0]}`
+3. post `yc` = FlatForward over `{"$today": true}, 0.05, {"$daycounter": "ACT/365"}`
+4. post `vol` = BlackConstantVol over today, `{"$calendar": "NULLCALENDAR"}`, 0.2, Act/365
+5. post `process` = BlackScholesProcess with `$call`-wrapped
+   `QuoteHandle("{spot}")`, `YieldTermStructureHandle("{yc}")`,
+   `BlackVolTermStructureHandle("{vol}")`
+6. post `option` = VanillaOption with `$call`-wrapped payoff and exercise
+7. `call_method_tool(sid, "option", "setPricingEngine", args=[{"$call": {"constructor": "AnalyticEuropeanEngine", "args": ["{process}"]}}])`
+8. `call_method_tool(sid, "option", "NPV")` → ~10.45 (rate 5%) / ~9.41 (rate 3%)
+
+The full payload sequence is served as `example://black-scholes`.
+
+## Security note (eval)
+
+BUILD resolves constructor expressions with `eval()` on the QuantLib module
+with builtins removed — a deliberate design decision for this PoC (the
+reference server similarly evals constructor names in the DiffFusion module).
+This is **arbitrary code execution by design**: only expose the server to
+trusted clients. It is a local proof of concept, not a hardened deployment.
+
+## Evaluation-date note
+
+`ql.Settings.instance().evaluationDate` is process-global mutable state.
+Every BUILD and every `call_method_tool` call sets it to today, so no
+operation depends on leftover state — but repository objects (curves,
+processes) capture the evaluation date at BUILD time, and concurrent
+in-flight requests inside one server process share the global setting. Any
+future tool that accepts an explicit evaluation date must serialize access
+(e.g. with a lock) or pass dates explicitly.
 
 ## Design lineage
 
-The tool-layer design was informed by the author's private Julia MCP server
-`DiffFusionServerMcp.jl` (Oxygen.jl-based; made available read-only under
-`.julia/DiffFusionServerMcp.jl/` in this workspace). Patterns **adopted**:
+This server is a direct port of the author's Julia MCP server
+`DiffFusionServerMcp.jl` (Oxygen.jl-based; read-only under
+`.julia/DiffFusionServerMcp.jl/` in this workspace), which exposes the
+DiffFusion.jl simulation framework through a REST API and an MCP endpoint
+sharing one operations layer. **Ported patterns**:
 
-- an introspection tool so the LLM can discover valid inputs
-  (reference: `find_constructors` / `explain_constructor`; here: `valid_values`),
-- verbose LLM-facing tool docstrings that enumerate parameter values and
-  edge cases,
-- echo-of-inputs in return dictionaries alongside results,
-- self-describing error responses (reference: structured `error_response`
-  with error codes; here: `ValueError` messages listing valid values).
+- session-based object repositories with aliases (`create_session`,
+  `post_object_tool`, `get_object_tool`, `list_aliases`, batch variants),
+- posting operations COPY / BUILD with `override` (BUILD_ASYNC deferred —
+  see below),
+- `"{alias}"` reference syntax resolved at BUILD time,
+- coded error/success responses with the reference's numbering
+  (1001–1014 + 1015 MethodCallError; 2001/2002/2004), error messages that
+  preserve the underlying error and append recovery hints,
+- introspection tools `find_constructors` / `explain_constructor`,
+- static documentation resources plus flag-gated bridge tools
+  (`SERVE_RESOURCE_TOOLS`) for clients without resource support
+  (e.g. Mistral Le Chat/Studio),
+- non-blocking, self-describing failure modes (unknown methods list the
+  object's available attributes).
 
-Deliberate **divergences** (per this project's design principles): stateless
-coarse tools instead of the reference's session/alias object repositories
-(`create_session`, `post_object` with `session_id` handles); no worker pool /
-`BUILD_ASYNC` (QuantLib calls are sub-millisecond, and FastMCP manages
-concurrency); FastMCP decorators instead of Oxygen `@tool`; no resources or
-prompts in this PoC.
+**Deliberate divergences**:
+
+- **Construction via `eval()` + typed `$`-wrappers** instead of
+  DiffFusion's `serialise`/`deserialise` framework — QuantLib's SWIG
+  objects have no equivalent and cannot be pickled (user-specified design).
+- **GET returns the payload echo + typename** instead of a round-trip
+  serialised object, for the same reason.
+- **No BUILD_ASYNC / worker pool / status probes in this round** (deferred
+  by decision; the reference dispatches builds via `remotecall` onto a
+  `WorkerPool` and probes `Future`s with `build_status_tool`).
+- **`call_method_tool` added** — with the earlier coarse tools removed,
+  this is the read-out path for computed values; it generalises the
+  reference's GET-of-serialised-object.
+- FastMCP decorators instead of Oxygen `@tool`; stdio/HTTP transports
+  instead of the reference's combined REST + MCP server; no session
+  resource templates (`session://...`); repositories start empty (the
+  reference pre-populates static objects its serialisation format
+  references).
+- Coded errors are returned as normal tool results (protocol
+  `isError: false`), exactly like the reference server.
 
 ## Reconciling with QuantLibXlOil
 
 `src/quantlib_mcp/converters/` contains **copies** of dictionaries and
 conversion functions from the QuantLibXlOil fork, adapted to ISO dates and
 self-describing errors (each module docstring lists its adaptations). They
-are intentionally not imported from QuantLibXlOil. A later reconciliation —
-e.g. extracting a shared converter core used by both projects — is possible
-but out of scope for this PoC. When reconciling, keep the MCP-side
-contract stable: ISO date strings at the boundary and error messages that
-enumerate valid values.
+are intentionally not imported from QuantLibXlOil; the repository's
+$-wrappers reuse them for payload argument conversion. A later
+reconciliation — e.g. extracting a shared converter core used by both
+projects — is possible but out of scope for this PoC. When reconciling,
+keep the MCP-side contract stable: ISO date strings at the boundary and
+error messages that enumerate valid values.
 
-### Adaptation notes (divergences from the fork / brief)
+### Adaptation notes (divergences from the fork)
 
 - `UNKNOWN` sentinel keys are kept in the dictionaries but excluded from
   lookup, so passing `"UNKNOWN"` raises the self-describing error.
@@ -156,7 +259,10 @@ enumerate valid values.
 pytest
 ```
 
-Covers ISO date round-trips, period parsing, day-counter and calendar
-aliasing, exact 30/360 year fractions, self-describing error messages, and
-the tool boundary (including a Black-Scholes npv check against the classic
-textbook value).
+49 tests: converter-level tests (ISO round-trips, aliasing, exact 30/360
+year fractions, self-describing errors), repository/operations unit tests
+(coded errors 1001/1003/1004/1007/1011/1013, COPY vs BUILD, override,
+batch), serialization tests (wrappers, `{alias}` refs, eval constructors,
+result JSON-ification), and component tests walking the full
+Black-Scholes workflow through the tool functions (npv ≈ 10.45 at r = 5%,
+≈ 9.41 at r = 3%) plus introspection, resources and bridge tools.
