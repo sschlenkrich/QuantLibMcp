@@ -10,7 +10,8 @@ responses (see errors.py).
 Design principles:
 - Explicit state, stateless calls. Repository state lives in named sessions
   (session_id + alias), never in implicit process state; every BUILD and
-  method call re-sets the QuantLib evaluation date to today.
+  method call anchors the QuantLib evaluation date to the session's
+  evaluation date (set at create_session).
 - Self-describing errors. Invalid enum strings, unknown wrappers, unknown
   references and unknown methods all produce messages that enumerate the
   valid options, wrapped in coded error responses.
@@ -26,8 +27,13 @@ from mcp.server.fastmcp import FastMCP
 
 from . import operations, resources
 from .config import BUILD_OP, SERVE_RESOURCE_TOOLS
+from .converters.dates import qDate, xDate
 from .errors import error_response
-from .repository import delete_repository, repository_session_id
+from .repository import (
+    delete_repository,
+    repository_session_id,
+    session_evaluation_date,
+)
 
 mcp = FastMCP("quantlib")
 
@@ -38,14 +44,28 @@ mcp = FastMCP("quantlib")
 
 
 @mcp.tool()
-def create_session() -> dict:
+def create_session(evaluation_date: str | None = None) -> dict:
     """Create a new object repository session.
 
-    Returns a unique session_id used for all subsequent repository
-    operations (post_object_tool, get_object_tool, call_method_tool, ...).
-    Sessions are in-memory and live until delete_session or server exit.
+    Args:
+        evaluation_date: optional ISO date 'YYYY-MM-DD' (e.g. '2026-12-27')
+            anchoring the QuantLib evaluation date for this session. Every
+            BUILD and method call in the session uses this date; '$today'
+            payload wrappers and the 'eval_date' variable in constructor
+            expressions resolve to it. Defaults to the system today,
+            anchored at creation time.
+
+    Returns:
+        Dictionary with 'session_id' (used for all subsequent repository
+        operations) and 'evaluation_date' (the anchored date, ISO string).
+        Sessions are in-memory and live until delete_session or server exit.
     """
-    return {"session_id": repository_session_id()}
+    eval_date = qDate(evaluation_date) if evaluation_date else None
+    session_id = repository_session_id(eval_date)
+    return {
+        "session_id": session_id,
+        "evaluation_date": xDate(session_evaluation_date(session_id)),
+    }
 
 
 @mcp.tool()

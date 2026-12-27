@@ -49,7 +49,7 @@ def _black_scholes_workflow(sid, rate):
         "constructor": "VanillaOption",
         "args": [
             {"$call": {"constructor": "PlainVanillaPayoff", "args": [{"$optiontype": "CALL"}, 100.0]}},
-            {"$call": {"constructor": "ql.EuropeanExercise(ql.Date.todaysDate() + 365)"}},
+            {"$call": {"constructor": "ql.EuropeanExercise(eval_date + 365)"}},
         ],
     })
     result = server.call_method_tool(sid, "option", "setPricingEngine", args=[
@@ -101,7 +101,7 @@ def test_call_method_unknown_method_lists_attributes(sid):
         "constructor": "VanillaOption",
         "args": [
             {"$call": {"constructor": "PlainVanillaPayoff", "args": [{"$optiontype": "CALL"}, 100.0]}},
-            {"$call": {"constructor": "ql.EuropeanExercise(ql.Date.todaysDate() + 365)"}},
+            {"$call": {"constructor": "ql.EuropeanExercise(eval_date + 365)"}},
         ],
     })
     result = server.call_method_tool(sid, "opt", "NPV2")
@@ -158,3 +158,53 @@ def test_delete_session(sid):
     assert result == {"deleted": True, "session_id": sid}
     again = server.delete_session(sid)
     assert again["error_code"] == 1001
+
+
+def test_create_session_with_evaluation_date():
+    result = server.create_session(evaluation_date="2026-06-30")
+    try:
+        assert result["evaluation_date"] == "2026-06-30"
+        assert result["session_id"]
+    finally:
+        delete_repository(result["session_id"])
+
+    # default: system today, anchored at creation
+    default = server.create_session()
+    try:
+        from quantlib_mcp.converters.dates import xDate
+        import QuantLib as ql
+        assert default["evaluation_date"] == xDate(ql.Date.todaysDate())
+    finally:
+        delete_repository(default["session_id"])
+
+    # invalid date -> self-describing error
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        server.create_session(evaluation_date="30.06.2026")
+
+
+def test_session_evaluation_date_drives_builds():
+    sid = server.create_session(evaluation_date="2020-01-02")["session_id"]
+    try:
+        _post(sid, "yc", {
+            "constructor": "FlatForward",
+            "args": [{"$today": True}, 0.05, {"$daycounter": "ACT/365"}],
+        })
+        # '$today' resolved to the session's evaluation date, not the system today
+        ref = server.call_method_tool(sid, "yc", "referenceDate")
+        assert ref["result"] == "2020-01-02"
+    finally:
+        delete_repository(sid)
+
+
+def test_black_scholes_workflow_fixed_evaluation_date():
+    """With an explicit session date the textbook case is exact: T = 1.0."""
+    sid = server.create_session(evaluation_date="2025-01-01")["session_id"]
+    try:
+        _black_scholes_workflow(sid, 0.05)
+        result = server.call_method_tool(sid, "option", "NPV")
+        assert "error_code" not in result, result
+        # eval date 2025-01-01, expiry eval_date + 365d = 2026-01-01,
+        # Act/365Fixed -> T = 365/365 = 1.0 exactly
+        assert result["result"] == pytest.approx(10.4506, abs=1e-4)
+    finally:
+        delete_repository(sid)

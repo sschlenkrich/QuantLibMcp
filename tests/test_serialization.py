@@ -33,6 +33,24 @@ def test_today_wrapper(repo):
     assert d == ql.Date.todaysDate()
 
 
+def test_today_wrapper_uses_session_evaluation_date(repo):
+    session_date = ql.Date(1, 1, 2020)
+    d = convert_value({"$today": True}, repo, session_date)
+    assert d == session_date
+
+
+def test_eval_date_variable_in_constructor_expression(repo):
+    session_date = ql.Date(27, 12, 2026)
+    # expression evaluating to a non-callable is stored as-is
+    obj = build_object({"constructor": "eval_date"}, repo, session_date)
+    assert obj == session_date
+    # date arithmetic off the session date
+    exercise = build_object(
+        {"constructor": "ql.EuropeanExercise(eval_date + 365)"}, repo, session_date
+    )
+    assert exercise.lastDate() == ql.Date(27, 12, 2027)
+
+
 def test_daycounter_wrapper_aliasing(repo):
     for alias in ("ACT/360", "ACTUAL360", "ACTUAL/360"):
         dc = convert_value({"$daycounter": alias}, repo)

@@ -7,13 +7,15 @@ are wrapped into BuildObjectError (1007) with their self-describing message
 preserved, plus an appended hint pointing at the introspection tools — the
 same pattern the reference uses for upstream validation errors.
 
-The evaluation date is set to today on every BUILD and every method call,
-so no operation depends on leftover process state (ql.Settings is
-process-global).
+Every BUILD and method call anchors the process-global ``ql.Settings``
+evaluation date to the *session's* evaluation date (set at create_session)
+before touching QuantLib, under a lock: sessions can carry different dates
+while the Settings object is shared.
 """
 
 import inspect
 import re
+import threading
 from collections import OrderedDict
 
 import QuantLib as ql
@@ -25,6 +27,7 @@ from .repository import (
     has_session,
     make_entry,
     repository,
+    session_evaluation_date,
 )
 from .serialization import build_object, convert_value, jsonify_result, resolve_constructor
 
@@ -39,9 +42,17 @@ _MAX_LISTED_METHODS = 40
 _MAX_CONSTRUCTOR_MATCHES = 200
 
 
-def set_evaluation_date_today() -> None:
-    """Set ql.Settings evaluation date to today (called on every BUILD/call)."""
-    ql.Settings.instance().evaluationDate = ql.Date.todaysDate()
+# ql.Settings is process-global while sessions can carry different evaluation
+# dates, so every QuantLib-touching operation runs under this lock after
+# anchoring the global to its own session's date.
+_QL_LOCK = threading.RLock()
+
+
+def _anchor_evaluation_date(session_id: str) -> ql.Date:
+    """Anchor the global evaluation date to the session's date; returns it."""
+    evaluation_date = session_evaluation_date(session_id)
+    ql.Settings.instance().evaluationDate = evaluation_date
+    return evaluation_date
 
 
 def _error_text(e: Exception) -> str:
@@ -125,12 +136,13 @@ def post_object(session_id: str, alias: str, payload, override: bool = True, ope
         repo[alias] = make_entry(payload, payload, typename)
         return success_response("ObjectCopied", alias, typename, session_id)
 
-    set_evaluation_date_today()
-    try:
-        obj = build_object(payload, repo)
-    except Exception as e:
-        response = error_response("BuildObjectError", payload, _error_text(e))
-        return _append_constructor_hint(response)
+    with _QL_LOCK:
+        evaluation_date = _anchor_evaluation_date(session_id)
+        try:
+            obj = build_object(payload, repo, evaluation_date)
+        except Exception as e:
+            response = error_response("BuildObjectError", payload, _error_text(e))
+            return _append_constructor_hint(response)
     typename = entry_typename(obj)
     repo[alias] = make_entry(obj, payload, typename)
     return success_response("ObjectBuilt", alias, typename, session_id)
@@ -175,7 +187,8 @@ def call_method(session_id: str, alias: str, method: str, args: list = None, kwa
     Arguments are converted like BUILD payload values (typed $-wrappers and
     {alias} references allowed), so e.g. setPricingEngine can receive a
     freshly built engine referencing a stored process. Dates in results
-    come back as ISO strings.
+    come back as ISO strings. The session's evaluation date is anchored on
+    every call.
     """
     if not has_session(session_id):
         return error_response("UnknownSessionId", session_id)
@@ -185,26 +198,27 @@ def call_method(session_id: str, alias: str, method: str, args: list = None, kwa
     if not isinstance(method, str) or not _IDENTIFIER.match(method.strip()):
         return error_response("MethodCallError", alias, method, "method name must be a valid identifier")
 
-    set_evaluation_date_today()
-    target = repo[alias]["object"]
-    try:
-        attr = getattr(target, method)
-    except AttributeError:
-        available = [m for m in dir(target) if not m.startswith("_")][:_MAX_LISTED_METHODS]
-        return error_response(
-            "MethodCallError", alias, method,
-            f"object of type {repo[alias]['typename']} has no attribute '{method}'. "
-            f"Available attributes include: {', '.join(available)}",
-        )
-    if not callable(attr):
-        return error_response("MethodCallError", alias, method, f"attribute '{method}' is not callable")
+    with _QL_LOCK:
+        evaluation_date = _anchor_evaluation_date(session_id)
+        target = repo[alias]["object"]
+        try:
+            attr = getattr(target, method)
+        except AttributeError:
+            available = [m for m in dir(target) if not m.startswith("_")][:_MAX_LISTED_METHODS]
+            return error_response(
+                "MethodCallError", alias, method,
+                f"object of type {repo[alias]['typename']} has no attribute '{method}'. "
+                f"Available attributes include: {', '.join(available)}",
+            )
+        if not callable(attr):
+            return error_response("MethodCallError", alias, method, f"attribute '{method}' is not callable")
 
-    try:
-        cargs = [convert_value(a, repo) for a in (args or [])]
-        ckwargs = {k: convert_value(v, repo) for k, v in (kwargs or {}).items()}
-        result = attr(*cargs, **ckwargs)
-    except Exception as e:
-        return error_response("MethodCallError", alias, method, _error_text(e))
+        try:
+            cargs = [convert_value(a, repo, evaluation_date) for a in (args or [])]
+            ckwargs = {k: convert_value(v, repo, evaluation_date) for k, v in (kwargs or {}).items()}
+            result = attr(*cargs, **ckwargs)
+        except Exception as e:
+            return error_response("MethodCallError", alias, method, _error_text(e))
     return OrderedDict(alias=alias, method=method, result=jsonify_result(result))
 
 

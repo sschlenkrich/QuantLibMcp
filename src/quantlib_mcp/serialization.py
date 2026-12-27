@@ -7,7 +7,8 @@ this PoC — see the security note in the README), combined with explicit
 typed wrappers for argument values that need conversion:
 
 - ``{"$date": "2026-12-27"}``        -> ql.Date (ISO string, via qDate)
-- ``{"$today": true}``               -> ql.Date.todaysDate()
+- ``{"$today": true}``               -> the session's evaluation date
+                                        (system today outside a session)
 - ``{"$period": "3M"}``              -> ql.Period
 - ``{"$daycounter": "ACT/365"}``     -> ql.DayCounter (aliases allowed)
 - ``{"$calendar": "TARGET"}``        -> ql.Calendar
@@ -25,7 +26,8 @@ typed wrappers for argument values that need conversion:
 Plain scalars, lists and dicts pass through (recursively converted). The
 ``constructor`` of a payload is either a simple name (resolved as
 ``ql.<name>``) or a full Python expression evaluated in a namespace
-containing ``ql`` and the converter functions, with builtins removed.
+containing ``ql``, the converter functions, and ``eval_date`` (the session's
+evaluation date, when operating in a session), with builtins removed.
 """
 
 import re
@@ -91,22 +93,29 @@ _EVAL_NAMESPACE = {
 }
 
 
-def resolve_constructor(constructor: str):
+def resolve_constructor(constructor: str, evaluation_date: ql.Date | None = None):
     """Resolve a constructor name or expression to a QuantLib object/callable.
 
-    Simple identifiers are resolved as ``ql.<name>``; anything else is
-    evaluated as a Python expression in the QuantLib namespace (builtins
-    removed). Raises whatever eval/attribute access raises.
+    Simple identifiers are resolved as ``ql.<name>`` unless they name a
+    variable of the evaluation namespace itself (e.g. ``eval_date`` or a
+    converter function); anything else is evaluated as a Python expression
+    in that namespace (builtins removed), which also contains ``eval_date``
+    — the session's evaluation date — when one is provided. Raises whatever
+    eval/attribute access raises.
     """
-    expr = f"ql.{constructor.strip()}" if _IDENTIFIER.match(constructor.strip()) else constructor
-    return eval(expr, {"__builtins__": {}}, dict(_EVAL_NAMESPACE))
+    name = constructor.strip()
+    namespace = dict(_EVAL_NAMESPACE)
+    if evaluation_date is not None:
+        namespace["eval_date"] = evaluation_date
+    expr = f"ql.{name}" if _IDENTIFIER.match(name) and name not in namespace else name
+    return eval(expr, {"__builtins__": {}}, namespace)
 
 
-def _apply_wrapper(key: str, raw, repo) -> object:
+def _apply_wrapper(key: str, raw, repo, evaluation_date: ql.Date | None = None) -> object:
     if key == "$date":
         return qDate(raw)
     if key == "$today":
-        return ql.Date.todaysDate()
+        return evaluation_date if evaluation_date is not None else ql.Date.todaysDate()
     if key == "$period":
         return qPeriod(raw)
     if key == "$daycounter":
@@ -126,18 +135,20 @@ def _apply_wrapper(key: str, raw, repo) -> object:
     if key == "$optiontype":
         return enum_value(raw, QL_OPTIONTYPE, type_name="option type")
     if key == "$call":
-        return build_object(raw, repo)
+        return build_object(raw, repo, evaluation_date)
     raise ValueError(
         f"Unknown value wrapper '{key}'. Valid wrappers are: {', '.join(VALUE_WRAPPERS)}"
     )
 
 
-def convert_value(value, repo):
+def convert_value(value, repo, evaluation_date: ql.Date | None = None):
     """Recursively convert a JSON payload value to a QuantLib-friendly value.
 
     ``repo`` is the session repository (alias -> entry dict) used to resolve
-    ``{alias}`` references. Raises ValueError with a self-describing message
-    on unknown wrappers or references.
+    ``{alias}`` references; ``evaluation_date`` is the session's evaluation
+    date used by the ``$today`` wrapper and ``eval_date`` expressions.
+    Raises ValueError with a self-describing message on unknown wrappers or
+    references.
     """
     if isinstance(value, str):
         m = _REF.match(value.strip())
@@ -155,14 +166,14 @@ def convert_value(value, repo):
         if len(value) == 1:
             key = next(iter(value))
             if isinstance(key, str) and key.startswith("$"):
-                return _apply_wrapper(key, value[key], repo)
-        return {k: convert_value(v, repo) for k, v in value.items()}
+                return _apply_wrapper(key, value[key], repo, evaluation_date)
+        return {k: convert_value(v, repo, evaluation_date) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [convert_value(v, repo) for v in value]
+        return [convert_value(v, repo, evaluation_date) for v in value]
     return value
 
 
-def build_object(payload, repo):
+def build_object(payload, repo, evaluation_date: ql.Date | None = None):
     """Build a QuantLib object from a JSON payload (the BUILD operation).
 
     Payload shape::
@@ -174,8 +185,10 @@ def build_object(payload, repo):
           "kwargs": {...}                        # optional keyword args
         }
 
-    Raises ValueError (self-describing) on invalid payloads; eval and
-    QuantLib errors propagate for the caller to wrap.
+    ``evaluation_date`` is the session's evaluation date: it feeds the
+    ``$today`` wrapper and the ``eval_date`` variable available to
+    constructor expressions. Raises ValueError (self-describing) on invalid
+    payloads; eval and QuantLib errors propagate for the caller to wrap.
     """
     if not isinstance(payload, dict):
         raise ValueError(
@@ -197,9 +210,9 @@ def build_object(payload, repo):
     if not isinstance(kwargs, dict):
         raise ValueError(f"'kwargs' must be an object, got: {kwargs!r}")
 
-    target = resolve_constructor(constructor)
-    cargs = [convert_value(a, repo) for a in args]
-    ckwargs = {k: convert_value(v, repo) for k, v in kwargs.items()}
+    target = resolve_constructor(constructor, evaluation_date)
+    cargs = [convert_value(a, repo, evaluation_date) for a in args]
+    ckwargs = {k: convert_value(v, repo, evaluation_date) for k, v in kwargs.items()}
     if callable(target):
         return target(*cargs, **ckwargs)
     if cargs or ckwargs:

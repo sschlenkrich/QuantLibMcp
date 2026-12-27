@@ -75,9 +75,10 @@ def payload_format_resource() -> dict:
             typename="Optional documentary type name, e.g. 'QuantLib.FlatForward'",
             constructor=(
                 "Required. A simple name is resolved as ql.<name>; any other string is "
-                "evaluated as a Python expression in a namespace containing ql and the "
-                "converter functions (builtins removed), e.g. "
-                "'ql.ActualActual(ql.ActualActual.ISMA)'."
+                "evaluated as a Python expression in a namespace containing ql, the "
+                "converter functions and eval_date (the session's evaluation date), "
+                "with builtins removed, e.g. 'ql.ActualActual(ql.ActualActual.ISMA)' "
+                "or 'ql.EuropeanExercise(eval_date + 365)'."
             ),
             args="Optional list of positional arguments (values converted, see wrappers)",
             kwargs="Optional object of keyword arguments (values converted)",
@@ -88,7 +89,7 @@ def payload_format_resource() -> dict:
                 VALUE_WRAPPERS,
                 [
                     "ql.Date from an ISO string, e.g. {\"$date\": \"2026-12-27\"}",
-                    "ql.Date.todaysDate(), e.g. {\"$today\": true}",
+                    "The session's evaluation date, e.g. {\"$today\": true}",
                     "ql.Period from notation, e.g. {\"$period\": \"3M\"}",
                     "ql.DayCounter, e.g. {\"$daycounter\": \"ACT/365\"} (aliases allowed)",
                     "ql.Calendar, e.g. {\"$calendar\": \"TARGET\"}",
@@ -109,7 +110,9 @@ def payload_format_resource() -> dict:
         ),
         notes=[
             "Plain scalars, lists and dicts pass through (recursively converted).",
-            "Every BUILD and method call sets the QuantLib evaluation date to today.",
+            "Every BUILD and method call anchors the QuantLib evaluation date to the "
+            "session's evaluation date (set at create_session; default: system today "
+            "at creation). '$today' wrappers and 'eval_date' expressions resolve to it.",
             "Errors are self-describing: invalid enum strings list the valid values.",
         ],
     )
@@ -118,7 +121,7 @@ def payload_format_resource() -> dict:
 def workflow_resource() -> dict:
     return OrderedDict(
         recommended_order=[
-            "1. create_session -> session_id",
+            "1. create_session (optionally with evaluation_date 'YYYY-MM-DD') -> session_id + evaluation_date",
             "2. post_object_tool BUILD: market data (quotes, curves, volatilities)",
             "3. post_object_tool BUILD: processes referencing market data via \"{alias}\" strings and $call-wrapped handles",
             "4. post_object_tool BUILD: instruments (options, ...)",
@@ -136,12 +139,16 @@ def workflow_resource() -> dict:
 def black_scholes_example_resource() -> dict:
     """Complete working example: European call, spot 100, strike 100, vol 20%, rate 5%."""
     return OrderedDict(
-        description="European call option priced through the session repository; npv ~ 10.45 for rate 5% (continuous), ~ 9.41 for 3%.",
+        description=(
+            "European call option priced through the session repository; session "
+            "evaluation date 2026-12-27, expiry = evaluation date + 365d; "
+            "npv ~ 10.45 for rate 5% (continuous), ~ 9.41 for 3%."
+        ),
         steps=[
             OrderedDict(
-                step="create_session",
+                step="create_session (anchors the evaluation date)",
                 tool="create_session",
-                arguments={},
+                arguments=OrderedDict(evaluation_date="2026-12-27"),
             ),
             OrderedDict(
                 step="post spot quote",
@@ -194,7 +201,7 @@ def black_scholes_example_resource() -> dict:
                 ),
             ),
             OrderedDict(
-                step="post European call option (strike 100, expiry 2027-12-27)",
+                step="post European call option (strike 100, expiry = eval_date + 365d)",
                 tool="post_object_tool",
                 arguments=OrderedDict(
                     session_id="<sid>", alias="option/call", operation=BUILD_OP,
@@ -202,7 +209,7 @@ def black_scholes_example_resource() -> dict:
                         constructor="VanillaOption",
                         args=[
                             OrderedDict(**{"$call": OrderedDict(constructor="PlainVanillaPayoff", args=[OrderedDict(**{"$optiontype": "CALL"}), 100.0])}),
-                            OrderedDict(**{"$call": OrderedDict(constructor="EuropeanExercise", args=[OrderedDict(**{"$date": "2027-12-27"})])}),
+                            OrderedDict(**{"$call": OrderedDict(constructor="ql.EuropeanExercise(eval_date + 365)")}),
                         ],
                     ),
                 ),

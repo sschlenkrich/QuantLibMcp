@@ -42,9 +42,12 @@ strings (`"YYYY-MM-DD"`); JSON in, JSON out.
 ## Design principles
 
 1. **Explicit state, stateless calls.** Repository state lives in named
-   sessions (`session_id` + `alias`), never in implicit process state. Every
-   BUILD and every method call re-sets the QuantLib evaluation date to today,
-   so no tool depends on leftover process state.
+   sessions (`session_id` + `alias`), never in implicit process state. Each
+   session carries its own **evaluation date** (set at `create_session`;
+   default: the system today, anchored at creation). Every BUILD and method
+   call anchors the process-global `ql.Settings` evaluation date to the
+   session's date before touching QuantLib, so operations in a session are
+   reproducible and independent of when they run.
 2. **Self-describing errors.** Invalid enum strings, unknown `$`-wrappers,
    unknown `{alias}` references and unknown methods all produce messages that
    enumerate the valid options — wrapped in coded error responses
@@ -92,7 +95,7 @@ For the HTTP transport, point the client at `http://127.0.0.1:8000/mcp`
 
 | Tool | Purpose |
 |------|---------|
-| `create_session()` | Create a repository session; returns `session_id` |
+| `create_session(evaluation_date?)` | Create a repository session; optionally anchor its evaluation date (ISO). Returns `session_id` + `evaluation_date` |
 | `delete_session(session_id)` | Delete a session and all its objects |
 | `list_aliases(session_id)` | Alias → typename map of a session |
 | `get_object_tool(session_id, alias)` | Posted payload echo + built typename |
@@ -124,14 +127,15 @@ BUILD payloads look like:
 
 - `constructor` (required): a simple name is resolved as `ql.<name>`; any
   other string is evaluated as a Python expression in a namespace containing
-  `ql` and the converter functions (builtins removed), e.g.
-  `"ql.ActualActual(ql.ActualActual.ISMA)"`.
+  `ql`, the converter functions, and `eval_date` (the session's evaluation
+  date) — builtins removed — e.g. `"ql.ActualActual(ql.ActualActual.ISMA)"`
+  or `"ql.EuropeanExercise(eval_date + 365)"`.
 - Argument values are converted recursively:
 
 | Wrapper | Converts to | Example |
 |---------|-------------|---------|
 | `$date` | `ql.Date` (ISO) | `{"$date": "2026-12-27"}` |
-| `$today` | `ql.Date.todaysDate()` | `{"$today": true}` |
+| `$today` | the session's evaluation date | `{"$today": true}` |
 | `$period` | `ql.Period` | `{"$period": "3M"}` |
 | `$daycounter` | `ql.DayCounter` | `{"$daycounter": "ACT/365"}` |
 | `$calendar` | `ql.Calendar` | `{"$calendar": "TARGET"}` |
@@ -151,14 +155,15 @@ BUILD payloads look like:
 
 ### Example workflow (Black-Scholes)
 
-1. `create_session` → `sid`
+1. `create_session(evaluation_date="2026-12-27")` → `sid` (omit the date to anchor the system today)
 2. post `spot` = `{"constructor": "SimpleQuote", "args": [100.0]}`
-3. post `yc` = FlatForward over `{"$today": true}, 0.05, {"$daycounter": "ACT/365"}`
-4. post `vol` = BlackConstantVol over today, `{"$calendar": "NULLCALENDAR"}`, 0.2, Act/365
+3. post `yc` = FlatForward over `{"$today": true}, 0.05, {"$daycounter": "ACT/365"}` (reference date = session date)
+4. post `vol` = BlackConstantVol over `{"$today": true}`, `{"$calendar": "NULLCALENDAR"}`, 0.2, Act/365
 5. post `process` = BlackScholesProcess with `$call`-wrapped
    `QuoteHandle("{spot}")`, `YieldTermStructureHandle("{yc}")`,
    `BlackVolTermStructureHandle("{vol}")`
 6. post `option` = VanillaOption with `$call`-wrapped payoff and exercise
+   (`{"$call": {"constructor": "ql.EuropeanExercise(eval_date + 365)"}}`)
 7. `call_method_tool(sid, "option", "setPricingEngine", args=[{"$call": {"constructor": "AnalyticEuropeanEngine", "args": ["{process}"]}}])`
 8. `call_method_tool(sid, "option", "NPV")` → ~10.45 (rate 5%) / ~9.41 (rate 3%)
 
@@ -174,13 +179,23 @@ trusted clients. It is a local proof of concept, not a hardened deployment.
 
 ## Evaluation-date note
 
-`ql.Settings.instance().evaluationDate` is process-global mutable state.
-Every BUILD and every `call_method_tool` call sets it to today, so no
-operation depends on leftover state — but repository objects (curves,
-processes) capture the evaluation date at BUILD time, and concurrent
-in-flight requests inside one server process share the global setting. Any
-future tool that accepts an explicit evaluation date must serialize access
-(e.g. with a lock) or pass dates explicitly.
+Each session carries its own evaluation date, set at `create_session`
+(optional ISO `evaluation_date`; default: the system today via
+`ql.Date.todaysDate()`, which reads the server's local clock — anchored at
+creation, so a session keeps its date for its whole lifetime). Every BUILD
+and every `call_method_tool` call anchors the process-global
+`ql.Settings.instance().evaluationDate` to the operating session's date
+before touching QuantLib, and `$today` wrappers / `eval_date` expressions
+resolve to the same date, so curves, processes and prices built in a session
+are all consistent with it.
+
+Because `ql.Settings` is process-global while sessions can carry different
+dates, all QuantLib-touching operations run under a lock
+(`operations._QL_LOCK`) after anchoring — concurrent requests in different
+sessions cannot interleave their date settings with each other's pricing.
+The trade-off is that QuantLib work is serialized across sessions.
+To price the same portfolio as of another date, create a second session
+with that `evaluation_date` and re-post the objects.
 
 ## Design lineage
 
@@ -259,10 +274,12 @@ error messages that enumerate valid values.
 pytest
 ```
 
-49 tests: converter-level tests (ISO round-trips, aliasing, exact 30/360
+55 tests: converter-level tests (ISO round-trips, aliasing, exact 30/360
 year fractions, self-describing errors), repository/operations unit tests
 (coded errors 1001/1003/1004/1007/1011/1013, COPY vs BUILD, override,
-batch), serialization tests (wrappers, `{alias}` refs, eval constructors,
-result JSON-ification), and component tests walking the full
-Black-Scholes workflow through the tool functions (npv ≈ 10.45 at r = 5%,
-≈ 9.41 at r = 3%) plus introspection, resources and bridge tools.
+batch, session evaluation-date anchoring), serialization tests (wrappers,
+`{alias}` refs, eval constructors incl. `eval_date`, result
+JSON-ification), and component tests walking the full Black-Scholes
+workflow through the tool functions (npv ≈ 10.45 at r = 5%, ≈ 9.41 at
+r = 3%, exact T = 1.0 with a fixed session date) plus introspection,
+resources and bridge tools.

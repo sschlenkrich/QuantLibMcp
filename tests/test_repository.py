@@ -2,6 +2,7 @@
 reference server's unit tests for Repository.jl / Operations.jl)."""
 
 import pytest
+import QuantLib as ql
 
 from quantlib_mcp import operations
 from quantlib_mcp.repository import (
@@ -9,6 +10,7 @@ from quantlib_mcp.repository import (
     has_session,
     repository,
     repository_session_id,
+    session_evaluation_date,
 )
 
 
@@ -24,6 +26,22 @@ def test_create_and_delete_session(session_id):
     assert delete_repository(session_id) is True
     assert not has_session(session_id)
     assert delete_repository(session_id) is False
+
+
+def test_session_evaluation_date():
+    # default: system today, anchored at creation
+    sid = repository_session_id()
+    try:
+        assert session_evaluation_date(sid) == ql.Date.todaysDate()
+    finally:
+        delete_repository(sid)
+    # explicit date is stored with the session
+    sid2 = repository_session_id(ql.Date(1, 1, 2020))
+    try:
+        assert session_evaluation_date(sid2) == ql.Date(1, 1, 2020)
+        assert repository(sid2) == {}  # objects map starts empty
+    finally:
+        delete_repository(sid2)
 
 
 def test_unknown_session_returns_coded_error():
