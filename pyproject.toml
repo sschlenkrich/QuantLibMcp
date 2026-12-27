@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "QuantLibMcp"
+version = "0.1.0"
+description = "Exposes QuantLib to LLM clients via the Model Context Protocol (MCP)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "QuantLib>=1.36",
+    # Pinned to the 1.x line: mcp 2.x renamed FastMCP to MCPServer and changed
+    # other APIs; this project targets the FastMCP API (see README).
+    "mcp[cli]>=1.2,<2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+]
+
+[project.scripts]
+quantlib-mcp = "quantlib_mcp.server:main_stdio"
+quantlib-mcp-http = "quantlib_mcp.server:main_http"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/quantlib_mcp"]
