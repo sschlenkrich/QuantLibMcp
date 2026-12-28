@@ -159,3 +159,46 @@ def test_jsonify_result_unknown_object_falls_back(repo):
     result = jsonify_result(ql.SimpleQuote(1.0))
     assert result["typename"] == "QuantLib.SimpleQuote"
     assert "repr" in result
+
+
+# --- ported converters: curated wrappers and eval namespace -----------------
+
+
+@pytest.mark.parametrize(
+    "wrapper,raw,check",
+    [
+        ("$dategenerationrule", "BACKWARD", lambda v: v == ql.DateGeneration.Backward),
+        ("$exercisetype", "EUROPEAN", lambda v: v == ql.Exercise.European),
+        ("$currency", "USD", lambda v: isinstance(v, ql.Currency) and v.code() == "USD"),
+        ("$settlementtype", "CASH", lambda v: v == ql.Settlement.Cash),
+        ("$settlementmethod", "PHYSICALOTC", lambda v: v == ql.Settlement.PhysicalOTC),
+        ("$barriertype", "DOWNIN", lambda v: v == ql.Barrier.DownIn),
+        ("$averagetype", "GEOMETRIC", lambda v: v == ql.Average.Geometric),
+        ("$position", "SHORT", lambda v: v == ql.Position.Short),
+        ("$capfloortype", "COLLAR", lambda v: v == ql.CapFloor.Collar),
+        ("$protectionside", "BUYER", lambda v: v == ql.Protection.Buyer),
+        # $compounding now runs through the ported converter (fork's full dict)
+        ("$compounding", "COMPOUNDEDTHENSIMPLE", lambda v: v == ql.CompoundedThenSimple),
+        ("$optiontype", "PUT", lambda v: v == ql.Option.Put),
+    ],
+)
+def test_ported_value_wrappers(repo, wrapper, raw, check):
+    assert check(convert_value({wrapper: raw}, repo))
+
+
+def test_ported_wrapper_error_is_self_describing(repo):
+    with pytest.raises(ValueError) as excinfo:
+        convert_value({"$settlementtype": "NOPE"}, repo)
+    assert "CASH" in str(excinfo.value)
+
+
+def test_converter_functions_available_in_constructor_expressions(repo):
+    # converters without a dedicated $ wrapper are used via eval expressions
+    assert resolve_constructor("qSettlementMethod('PHYSICALCLEARED')") == ql.Settlement.PhysicalCleared
+    assert resolve_constructor("qHestonProcessDiscretization('REFLECTION')") == ql.HestonProcess.Reflection
+    currency = build_object({"constructor": "qCurrency('EUR')"}, repo)
+    assert isinstance(currency, ql.Currency)
+    assert currency.code() == "EUR"
+    # combined with ql in one expression
+    cal = build_object({"constructor": "ql.UnitedStates(ql.UnitedStates.SOFR)"}, repo)
+    assert cal.name() == "SOFR fixing calendar"

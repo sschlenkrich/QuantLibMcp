@@ -127,9 +127,14 @@ BUILD payloads look like:
 
 - `constructor` (required): a simple name is resolved as `ql.<name>`; any
   other string is evaluated as a Python expression in a namespace containing
-  `ql`, the converter functions, and `eval_date` (the session's evaluation
-  date) — builtins removed — e.g. `"ql.ActualActual(ql.ActualActual.ISMA)"`
-  or `"ql.EuropeanExercise(eval_date + 365)"`.
+  `ql`, all converter functions of `quantlib_mcp.converters` (e.g.
+  `qSettlementType("CASH")`, `qHestonProcessDiscretization("REFLECTION")`),
+  and `eval_date` (the session's evaluation date) — builtins removed —
+  e.g. `"ql.ActualActual(ql.ActualActual.ISMA)"`,
+  `"ql.EuropeanExercise(eval_date + 365)"`, or
+  `"ql.Schedule(..., qDateGenerationRule('BACKWARD'), ...)"`. Converters
+  without a dedicated `$` wrapper (see the table below) are used through
+  these expressions.
 - Argument values are converted recursively:
 
 | Wrapper | Converts to | Example |
@@ -140,8 +145,17 @@ BUILD payloads look like:
 | `$daycounter` | `ql.DayCounter` | `{"$daycounter": "ACT/365"}` |
 | `$calendar` | `ql.Calendar` | `{"$calendar": "TARGET"}` |
 | `$frequency` / `$timeunit` / `$weekday` / `$bdc` | ql enums | `{"$bdc": "FOLLOWING"}` |
-| `$compounding` | SIMPLE/COMPOUNDED/CONTINUOUS | `{"$compounding": "CONTINUOUS"}` |
+| `$compounding` | SIMPLE/COMPOUNDED/CONTINUOUS/COMPOUNDEDTHENSIMPLE/SIMPLETHENCOMPOUNDED | `{"$compounding": "CONTINUOUS"}` |
 | `$optiontype` | CALL/PUT | `{"$optiontype": "CALL"}` |
+| `$dategenerationrule` | `ql.DateGeneration` enum | `{"$dategenerationrule": "BACKWARD"}` |
+| `$exercisetype` | `ql.Exercise` enum | `{"$exercisetype": "EUROPEAN"}` |
+| `$currency` | `ql.Currency` (111 codes incl. crypto) | `{"$currency": "USD"}` |
+| `$settlementtype` / `$settlementmethod` | `ql.Settlement` enums | `{"$settlementtype": "CASH"}` |
+| `$barriertype` | `ql.Barrier` enum | `{"$barriertype": "DOWNIN"}` |
+| `$averagetype` | `ql.Average` enum | `{"$averagetype": "ARITHMETIC"}` |
+| `$position` | `ql.Position` enum | `{"$position": "LONG"}` |
+| `$capfloortype` | cap/floor/collar type int | `{"$capfloortype": "CAP"}` |
+| `$protectionside` | `ql.Protection` enum | `{"$protectionside": "BUYER"}` |
 | `$call` | nested BUILD (inline, not stored) | handles, payoffs, exercises |
 
 - A plain string `"{alias}"` resolves to the object stored under that alias
@@ -247,20 +261,49 @@ sharing one operations layer. **Ported patterns**:
 conversion functions from the QuantLibXlOil fork, adapted to ISO dates and
 self-describing errors (each module docstring lists its adaptations). They
 are intentionally not imported from QuantLibXlOil; the repository's
-$-wrappers reuse them for payload argument conversion. A later
+$-wrappers reuse them for payload argument conversion, and all converter
+functions are additionally available in constructor expressions. The modules
+mirror the fork's file layout (one module per domain). A later
 reconciliation — e.g. extracting a shared converter core used by both
 projects — is possible but out of scope for this PoC. When reconciling,
 keep the MCP-side contract stable: ISO date strings at the boundary and
 error messages that enumerate valid values.
 
+Ported: all enum-value and instance-returning converters (~60 functions
+across 32 modules), including the full currency set (111 codes) and the
+fork's full calendar set (verified entry-by-entry against the QuantLib
+Python bindings). Deliberately not copied:
+
+- the `@xloil.converter` / `@xloil.returner` / `@xloil.func` Excel layer,
+- class/function-returning converters (rounding methods, 1D/2D
+  interpolators, VannaVolga double-barrier engine types, Fourier
+  integration methods) — these resolve to Python classes/functions, which
+  MCP clients pass via `$call` payloads or constructor expressions instead,
+- the `qQuoteHandle` converters — redundant with the `$call` wrapper and the
+  plain `QuoteHandle` constructor,
+- the fork's `BESPOKECALENDAR(...)` / `JOINTCALENDAR(...)` string syntax and
+  its name registries (stateful; the joint calendar *rule* enum is ported).
+
 ### Adaptation notes (divergences from the fork)
 
 - `UNKNOWN` sentinel keys are kept in the dictionaries but excluded from
   lookup, so passing `"UNKNOWN"` raises the self-describing error.
-- Calendar subset: `EURIBOR SWAP CALENDAR` → `TARGET`,
-  `LIBOR SWAP CALENDAR` → `UnitedKingdom`, `NETHERLANDS` → `TARGET` proxy
-  (the QuantLib Python bindings expose no Netherlands calendar); `NYSE`,
-  `SOFR`, `US GOVERNMENTBOND`, `UK`, `GBR`, `TOKYO` added as aliases.
+- Calendar set: the fork's full dictionary (every entry verified against the
+  QuantLib Python bindings) plus the MCP aliases; `EURIBOR SWAP CALENDAR` →
+  `TARGET`, `LIBOR SWAP CALENDAR` → `UnitedKingdom`, `NETHERLANDS` → `TARGET`
+  proxy (the QuantLib Python bindings expose no Netherlands calendar);
+  `NYSE`, `SOFR`, `US GOVERNMENTBOND`, `UK`, `GBR`, `TOKYO` kept as aliases.
+  The fork's `BESPOKECALENDAR`/`JOINTCALENDAR` entries are excluded (their
+  classes need constructor arguments; the registry syntax is out of scope).
+- The fork's `ratehelpers.py` defines a second `QL_BOND_PRICE_TYPE` with
+  CLEAN/DIRTY **swapped** (CLEAN → Dirty, DIRTY → Clean) — a bug. The port
+  keeps a single `qBondPriceType` in `bonds.py` with the correct mapping.
+- `capfloor.py` keeps the fork's plain int mapping (0/1/2, equal to
+  `ql.CapFloor.Cap/Floor/Collar` in the bindings).
+- `QL_COMPOUNDING` (backing `$compounding`) now carries the fork's full
+  five entries; the previous inline dictionary in `serialization.py` had
+  three. `QL_OPTION_TYPE` (backing `$optiontype`) moved from
+  `serialization.py` into `converters/payoffs.py`.
 - QuantLib >= 1.44 renamed the Germany calendar markets (no market is named
   plain `"Germany"`; the `ql.Germany()` default is the Frankfurt stock
   exchange), so calendar aliasing tests assert equality of names rather
@@ -274,12 +317,14 @@ error messages that enumerate valid values.
 pytest
 ```
 
-55 tests: converter-level tests (ISO round-trips, aliasing, exact 30/360
-year fractions, self-describing errors), repository/operations unit tests
-(coded errors 1001/1003/1004/1007/1011/1013, COPY vs BUILD, override,
-batch, session evaluation-date anchoring), serialization tests (wrappers,
-`{alias}` refs, eval constructors incl. `eval_date`, result
-JSON-ification), and component tests walking the full Black-Scholes
-workflow through the tool functions (npv ≈ 10.45 at r = 5%, ≈ 9.41 at
-r = 3%, exact T = 1.0 with a fixed session date) plus introspection,
-resources and bridge tools.
+295 tests: converter-level tests (ISO round-trips, aliasing, exact 30/360
+year fractions, self-describing errors, ~90 parametrized cases covering
+every ported enum converter plus the instance-returning ones and the
+expanded calendar set), repository/operations unit tests (coded errors
+1001/1003/1004/1007/1011/1013, COPY vs BUILD, override, batch, session
+evaluation-date anchoring), serialization tests (wrappers incl. the ported
+ones, `{alias}` refs, eval constructors incl. `eval_date` and converter
+function calls, result JSON-ification), and component tests walking the
+full Black-Scholes workflow through the tool functions (npv ≈ 10.45 at
+r = 5%, ≈ 9.41 at r = 3%, exact T = 1.0 with a fixed session date) plus
+introspection, resources and bridge tools.

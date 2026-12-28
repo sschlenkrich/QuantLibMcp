@@ -18,6 +18,16 @@ typed wrappers for argument values that need conversion:
 - ``{"$bdc": "FOLLOWING"}``          -> ql business day convention enum
 - ``{"$compounding": "CONTINUOUS"}`` -> ql compounding enum
 - ``{"$optiontype": "CALL"}``         -> ql.Option.Call / ql.Option.Put
+- ``{"$dategenerationrule": "BACKWARD"}`` -> ql.DateGeneration enum
+- ``{"$exercisetype": "EUROPEAN"}``   -> ql.Exercise enum
+- ``{"$currency": "USD"}``           -> ql.Currency
+- ``{"$settlementtype": "CASH"}``    -> ql.Settlement enum
+- ``{"$settlementmethod": "PHYSICALOTC"}`` -> ql.Settlement enum
+- ``{"$barriertype": "DOWNIN"}``     -> ql.Barrier enum
+- ``{"$averagetype": "ARITHMETIC"}`` -> ql.Average enum
+- ``{"$position": "LONG"}``          -> ql.Position enum
+- ``{"$capfloortype": "CAP"}``       -> ql.CapFloor type int
+- ``{"$protectionside": "BUYER"}``   -> ql.Protection enum
 - ``{"$call": {...payload...}}``     -> nested BUILD (inline object, not stored)
 - ``"{alias}"`` (plain string)       -> object stored under that alias in the
                                         session repository (reference syntax
@@ -26,15 +36,39 @@ typed wrappers for argument values that need conversion:
 Plain scalars, lists and dicts pass through (recursively converted). The
 ``constructor`` of a payload is either a simple name (resolved as
 ``ql.<name>``) or a full Python expression evaluated in a namespace
-containing ``ql``, the converter functions, and ``eval_date`` (the session's
-evaluation date, when operating in a session), with builtins removed.
+containing ``ql``, all converter functions of ``quantlib_mcp.converters``
+(e.g. ``qSettlementType("CASH")``, ``qHestonProcessDiscretization("REFLECTION")``),
+and ``eval_date`` (the session's evaluation date, when operating in a
+session), with builtins removed. Converters without a dedicated ``$``
+wrapper are used through these constructor expressions.
 """
 
 import re
 
 import QuantLib as ql
 
-from .converters.calendars import qCalendar
+from .converters.asianoptions import qAverageType
+from .converters.barrieroptions import qBarrierType, qDoubleBarrierType, qPartialBarrierRange
+from .converters.basketoptions import qOperatorSplittingSpreadEngineOrder
+from .converters.bonds import qBondPriceType, qCallabilityType
+from .converters.calendars import qCalendar, qJointCalendarRule
+from .converters.calibrationhelpers import qBlackCalibrationHelperErrorType
+from .converters.capfloor import qCapFloorType
+from .converters.cashflows import (
+    qDurationType,
+    qRateAveragingType,
+    qStubIndexSelectionConvention,
+    qTimingAdjustmentType,
+    qYieldCurveModel,
+)
+from .converters.credit import qProtectionSide
+from .converters.creditdefaultswap import (
+    qCreditDefaultSwapPricingModel,
+    qIsdaCdsEngineAccrualBias,
+    qIsdaCdsEngineForwardsInCouponPeriod,
+    qIsdaCdsEngineNumericalFix,
+)
+from .converters.currencies import qCurrency
 from .converters.dates import (
     qBusinessDayConvention,
     qDate,
@@ -45,19 +79,45 @@ from .converters.dates import (
     xDate,
 )
 from .converters.daycounters import qDayCounter
-from .converters.utilities import enum_value
+from .converters.exchangerates import qExchangeRateType
+from .converters.exercise import qExerciseType
+from .converters.fra import qPosition
+from .converters.futures import (
+    qDiscountingPerpetualFuturesEngineInterpolationType,
+    qPerpetualFuturesFundingType,
+    qPerpetualFuturesPayoffType,
+)
+from .converters.gaussian1dmodel import qGaussian1dProbabilities
+from .converters.inflation import qCPIInterpolationType, qYoYInflationCapFloorType
+from .converters.localvolatilities import qFixedLocalVolSurfaceExtrapolation
+from .converters.money import qMoneyConversionType
+from .converters.optimizers import qEndCriteriaType, qResetScheme
+from .converters.options import (
+    qAnalyticHestonComplexLogFormula,
+    qAnalyticPTDHestonComplexLogFormula,
+    qAnalyticRoughHestonApproximation,
+    qBinomialEngineType,
+    qCashDividendModel,
+    qDeltaVolQuoteAtmType,
+    qDeltaVolQuoteDeltaType,
+    qFdBlackScholesCashDividendModel,
+    qFdmSchemeDesc,
+    qFdmSchemeType,
+    qLsmBasisSystemPolynomialType,
+    qMCTraits,
+    qQdFpFixedPointEquation,
+    qQdFpIterationScheme,
+    qQdPlusSolverType,
+)
+from .converters.payoffs import qOptionType
+from .converters.ratehelpers import qFuturesType, qPillarChoice
+from .converters.scheduler import qDateGenerationRule
+from .converters.stochasticprocess import qGJRGARCHProcessDiscretization, qHestonProcessDiscretization
+from .converters.swap import qMtMCrossCurrencyBasisSwapType, qSwapType
+from .converters.swaption import qCashAnnuityModel, qSettlementMethod, qSettlementType, qSwaptionPriceType
+from .converters.termstructures import qCompounding
+from .converters.volatilities import qBlackVolTimeExtrapolation, qVolatilityType
 from .repository import entry_typename
-
-QL_COMPOUNDING = {
-    "SIMPLE": ql.Simple,
-    "COMPOUNDED": ql.Compounded,
-    "CONTINUOUS": ql.Continuous,
-}
-
-QL_OPTIONTYPE = {
-    "CALL": ql.Option.Call,
-    "PUT": ql.Option.Put,
-}
 
 VALUE_WRAPPERS = (
     "$date",
@@ -71,13 +131,23 @@ VALUE_WRAPPERS = (
     "$bdc",
     "$compounding",
     "$optiontype",
+    "$dategenerationrule",
+    "$exercisetype",
+    "$currency",
+    "$settlementtype",
+    "$settlementmethod",
+    "$barriertype",
+    "$averagetype",
+    "$position",
+    "$capfloortype",
+    "$protectionside",
     "$call",
 )
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _REF = re.compile(r"^\{(.+)\}$")
 
-# Namespace for constructor expressions: the QuantLib module plus the
+# Namespace for constructor expressions: the QuantLib module plus all
 # converter functions. Builtins are removed at eval time.
 _EVAL_NAMESPACE = {
     "ql": ql,
@@ -90,6 +160,70 @@ _EVAL_NAMESPACE = {
     "qTimeUnit": qTimeUnit,
     "qWeekday": qWeekday,
     "qBusinessDayConvention": qBusinessDayConvention,
+    "qCompounding": qCompounding,
+    "qOptionType": qOptionType,
+    "qDateGenerationRule": qDateGenerationRule,
+    "qJointCalendarRule": qJointCalendarRule,
+    "qExerciseType": qExerciseType,
+    "qCurrency": qCurrency,
+    "qSettlementType": qSettlementType,
+    "qSettlementMethod": qSettlementMethod,
+    "qSwaptionPriceType": qSwaptionPriceType,
+    "qCashAnnuityModel": qCashAnnuityModel,
+    "qCapFloorType": qCapFloorType,
+    "qProtectionSide": qProtectionSide,
+    "qCreditDefaultSwapPricingModel": qCreditDefaultSwapPricingModel,
+    "qIsdaCdsEngineNumericalFix": qIsdaCdsEngineNumericalFix,
+    "qIsdaCdsEngineAccrualBias": qIsdaCdsEngineAccrualBias,
+    "qIsdaCdsEngineForwardsInCouponPeriod": qIsdaCdsEngineForwardsInCouponPeriod,
+    "qDurationType": qDurationType,
+    "qRateAveragingType": qRateAveragingType,
+    "qTimingAdjustmentType": qTimingAdjustmentType,
+    "qYieldCurveModel": qYieldCurveModel,
+    "qStubIndexSelectionConvention": qStubIndexSelectionConvention,
+    "qBondPriceType": qBondPriceType,
+    "qCallabilityType": qCallabilityType,
+    "qPillarChoice": qPillarChoice,
+    "qFuturesType": qFuturesType,
+    "qPosition": qPosition,
+    "qSwapType": qSwapType,
+    "qMtMCrossCurrencyBasisSwapType": qMtMCrossCurrencyBasisSwapType,
+    "qMoneyConversionType": qMoneyConversionType,
+    "qExchangeRateType": qExchangeRateType,
+    "qAverageType": qAverageType,
+    "qBarrierType": qBarrierType,
+    "qPartialBarrierRange": qPartialBarrierRange,
+    "qDoubleBarrierType": qDoubleBarrierType,
+    "qOperatorSplittingSpreadEngineOrder": qOperatorSplittingSpreadEngineOrder,
+    "qBlackCalibrationHelperErrorType": qBlackCalibrationHelperErrorType,
+    "qPerpetualFuturesPayoffType": qPerpetualFuturesPayoffType,
+    "qPerpetualFuturesFundingType": qPerpetualFuturesFundingType,
+    "qDiscountingPerpetualFuturesEngineInterpolationType": qDiscountingPerpetualFuturesEngineInterpolationType,
+    "qGaussian1dProbabilities": qGaussian1dProbabilities,
+    "qCPIInterpolationType": qCPIInterpolationType,
+    "qYoYInflationCapFloorType": qYoYInflationCapFloorType,
+    "qFixedLocalVolSurfaceExtrapolation": qFixedLocalVolSurfaceExtrapolation,
+    "qEndCriteriaType": qEndCriteriaType,
+    "qResetScheme": qResetScheme,
+    "qCashDividendModel": qCashDividendModel,
+    "qBinomialEngineType": qBinomialEngineType,
+    "qMCTraits": qMCTraits,
+    "qLsmBasisSystemPolynomialType": qLsmBasisSystemPolynomialType,
+    "qAnalyticHestonComplexLogFormula": qAnalyticHestonComplexLogFormula,
+    "qAnalyticPTDHestonComplexLogFormula": qAnalyticPTDHestonComplexLogFormula,
+    "qAnalyticRoughHestonApproximation": qAnalyticRoughHestonApproximation,
+    "qFdmSchemeType": qFdmSchemeType,
+    "qFdmSchemeDesc": qFdmSchemeDesc,
+    "qFdBlackScholesCashDividendModel": qFdBlackScholesCashDividendModel,
+    "qQdPlusSolverType": qQdPlusSolverType,
+    "qQdFpFixedPointEquation": qQdFpFixedPointEquation,
+    "qQdFpIterationScheme": qQdFpIterationScheme,
+    "qDeltaVolQuoteDeltaType": qDeltaVolQuoteDeltaType,
+    "qDeltaVolQuoteAtmType": qDeltaVolQuoteAtmType,
+    "qHestonProcessDiscretization": qHestonProcessDiscretization,
+    "qGJRGARCHProcessDiscretization": qGJRGARCHProcessDiscretization,
+    "qBlackVolTimeExtrapolation": qBlackVolTimeExtrapolation,
+    "qVolatilityType": qVolatilityType,
 }
 
 
@@ -131,9 +265,29 @@ def _apply_wrapper(key: str, raw, repo, evaluation_date: ql.Date | None = None) 
     if key == "$bdc":
         return qBusinessDayConvention(raw)
     if key == "$compounding":
-        return enum_value(raw, QL_COMPOUNDING, type_name="compounding")
+        return qCompounding(raw)
     if key == "$optiontype":
-        return enum_value(raw, QL_OPTIONTYPE, type_name="option type")
+        return qOptionType(raw)
+    if key == "$dategenerationrule":
+        return qDateGenerationRule(raw)
+    if key == "$exercisetype":
+        return qExerciseType(raw)
+    if key == "$currency":
+        return qCurrency(raw)
+    if key == "$settlementtype":
+        return qSettlementType(raw)
+    if key == "$settlementmethod":
+        return qSettlementMethod(raw)
+    if key == "$barriertype":
+        return qBarrierType(raw)
+    if key == "$averagetype":
+        return qAverageType(raw)
+    if key == "$position":
+        return qPosition(raw)
+    if key == "$capfloortype":
+        return qCapFloorType(raw)
+    if key == "$protectionside":
+        return qProtectionSide(raw)
     if key == "$call":
         return build_object(raw, repo, evaluation_date)
     raise ValueError(

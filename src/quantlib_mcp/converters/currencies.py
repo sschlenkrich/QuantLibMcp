@@ -1,0 +1,137 @@
+"""Currency converters.
+
+``QL_CURRENCIES`` is copied verbatim from ``quantlib_xloil/currencies.py`` in
+the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil); all
+entries were verified to exist in the QuantLib Python bindings. Entries are
+currency classes, resolved with ``enum_instance`` (which calls the class).
+Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
+codes raise a ValueError listing all valid keys.
+"""
+
+import QuantLib as ql
+
+from .utilities import enum_instance
+
+QL_CURRENCIES = {
+    "AED": ql.AEDCurrency,
+    "AOA": ql.AOACurrency,
+    "ARS": ql.ARSCurrency,
+    "ATS": ql.ATSCurrency,
+    "AUD": ql.AUDCurrency,
+    "BDT": ql.BDTCurrency,
+    "BEF": ql.BEFCurrency,
+    "BHD": ql.BHDCurrency,
+    "BGL": ql.BGLCurrency,
+    "BGN": ql.BGNCurrency,
+    "BRL": ql.BRLCurrency,
+    "BWP": ql.BWPCurrency,
+    "BYR": ql.BYRCurrency,
+    "CAD": ql.CADCurrency,
+    "CHF": ql.CHFCurrency,
+    "CLF": ql.CLFCurrency,
+    "CLP": ql.CLPCurrency,
+    "CNH": ql.CNHCurrency,
+    "CNY": ql.CNYCurrency,
+    "COP": ql.COPCurrency,
+    "COU": ql.COUCurrency,
+    "CYP": ql.CYPCurrency,
+    "CZK": ql.CZKCurrency,
+    "DEM": ql.DEMCurrency,
+    "DKK": ql.DKKCurrency,
+    "EEK": ql.EEKCurrency,
+    "EGP": ql.EGPCurrency,
+    "ESP": ql.ESPCurrency,
+    "ETB": ql.ETBCurrency,
+    "EUR": ql.EURCurrency,
+    "FIM": ql.FIMCurrency,
+    "FRF": ql.FRFCurrency,
+    "GEL": ql.GELCurrency,
+    "GBP": ql.GBPCurrency,
+    "GHS": ql.GHSCurrency,
+    "GRD": ql.GRDCurrency,
+    "HKD": ql.HKDCurrency,
+    "HRK": ql.HRKCurrency,
+    "HUF": ql.HUFCurrency,
+    "IDR": ql.IDRCurrency,
+    "IEP": ql.IEPCurrency,
+    "ILS": ql.ILSCurrency,
+    "INR": ql.INRCurrency,
+    "IQD": ql.IQDCurrency,
+    "IRR": ql.IRRCurrency,
+    "ISK": ql.ISKCurrency,
+    "ITL": ql.ITLCurrency,
+    "JOD": ql.JODCurrency,
+    "JPY": ql.JPYCurrency,
+    "KES": ql.KESCurrency,
+    "KRW": ql.KRWCurrency,
+    "KWD": ql.KWDCurrency,
+    "KZT": ql.KZTCurrency,
+    "LKR": ql.LKRCurrency,
+    "LTL": ql.LTLCurrency,
+    "LUF": ql.LUFCurrency,
+    "LVL": ql.LVLCurrency,
+    "MAD": ql.MADCurrency,
+    "MKD": ql.MKDCurrency,
+    "MTL": ql.MTLCurrency,
+    "MUR": ql.MURCurrency,
+    "MXN": ql.MXNCurrency,
+    "MXV": ql.MXVCurrency,
+    "MYR": ql.MYRCurrency,
+    "NGN": ql.NGNCurrency,
+    "NLG": ql.NLGCurrency,
+    "NOK": ql.NOKCurrency,
+    "NPR": ql.NPRCurrency,
+    "NZD": ql.NZDCurrency,
+    "OMR": ql.OMRCurrency,
+    "PEH": ql.PEHCurrency,
+    "PEI": ql.PEICurrency,
+    "PEN": ql.PENCurrency,
+    "PHP": ql.PHPCurrency,
+    "PKR": ql.PKRCurrency,
+    "PLN": ql.PLNCurrency,
+    "PTE": ql.PTECurrency,
+    "QAR": ql.QARCurrency,
+    "ROL": ql.ROLCurrency,
+    "RON": ql.RONCurrency,
+    "RSD": ql.RSDCurrency,
+    "RUB": ql.RUBCurrency,
+    "SAR": ql.SARCurrency,
+    "SEK": ql.SEKCurrency,
+    "SGD": ql.SGDCurrency,
+    "SIT": ql.SITCurrency,
+    "SKK": ql.SKKCurrency,
+    "THB": ql.THBCurrency,
+    "TND": ql.TNDCurrency,
+    "TRL": ql.TRLCurrency,
+    "TRY": ql.TRYCurrency,
+    "TTD": ql.TTDCurrency,
+    "TWD": ql.TWDCurrency,
+    "UAH": ql.UAHCurrency,
+    "UGX": ql.UGXCurrency,
+    "USD": ql.USDCurrency,
+    "UZS": ql.UZSCurrency,
+    "UYU": ql.UYUCurrency,
+    "VEB": ql.VEBCurrency,
+    "VND": ql.VNDCurrency,
+    "XOF": ql.XOFCurrency,
+    "ZAR": ql.ZARCurrency,
+    "ZMW": ql.ZMWCurrency,
+    # Cryptocurrencies
+    "BCH": ql.BCHCurrency,
+    "BTC": ql.BTCCurrency,
+    "DASH": ql.DASHCurrency,
+    "ETC": ql.ETCCurrency,
+    "ETH": ql.ETHCurrency,
+    "LTC": ql.LTCCurrency,
+    "XRP": ql.XRPCurrency,
+    "ZEC": ql.ZECCurrency,
+}
+
+
+def _qCurrency(code: str) -> ql.Currency:
+    return enum_instance(code, QL_CURRENCIES, ql.Currency)
+
+
+def qCurrency(code: str) -> ql.Currency:
+    """Convert a currency code string (e.g. 'USD', 'EUR') to a ql.Currency."""
+    return _qCurrency(code)
