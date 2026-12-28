@@ -93,6 +93,7 @@ For the HTTP transport, point the client at `http://127.0.0.1:8000/mcp`
 
 | Tool | Purpose |
 |------|---------|
+| `get_version()` | Version info: QuantLib bindings version (`quantlib`) and QuantLibMcp server version (`quantlib_mcp`); use this instead of `ql.__version__`, which the expression whitelist blocks |
 | `create_session(evaluation_date?)` | Create a repository session; optionally anchor its evaluation date (ISO). Returns `session_id` + `evaluation_date` |
 | `delete_session(session_id)` | Delete a session and all its objects |
 | `list_aliases(session_id)` | Alias → typename map of a session |
@@ -239,7 +240,8 @@ with `ast` and validated node-by-node against a whitelist
   `+ - * /` operators (operands are validated recursively).
 - **Rejected** with a self-describing `ValueError` (surfaced as coded error
   1007 on BUILD): dunder/private attributes (`__builtins__`, `__globals__`,
-  `__class__`, ...), subscripts, f-strings, comprehensions, lambdas,
+  `__class__`, ... — including `ql.__version__`; use `get_version` for
+  version info), subscripts, f-strings, comprehensions, lambdas,
   conditionals, comparisons, boolean ops, walrus, starred args, `**`
   expansion, unknown names (`__import__`, `open`, `eval`, ...), and
   non-whitelisted operators.
@@ -320,7 +322,7 @@ Notes on the converter set:
 pytest
 ```
 
-358 tests: converter-level tests (ISO round-trips, aliasing, exact 30/360
+359 tests: converter-level tests (ISO round-trips, aliasing, exact 30/360
 year fractions, self-describing errors, ~90 parametrized cases covering
 every enum converter plus the instance-returning ones and the
 expanded calendar set), repository/operations unit tests (coded errors

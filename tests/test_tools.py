@@ -114,6 +114,13 @@ def test_call_method_alias_not_found(sid):
     assert result["error_code"] == 1003
 
 
+def test_get_version():
+    import QuantLib as ql
+    result = server.get_version()
+    assert result["quantlib"] == ql.__version__
+    assert isinstance(result["quantlib_mcp"], str) and result["quantlib_mcp"]
+
+
 def test_find_constructors(sid):
     result = server.find_constructors("^FlatForward")
     assert "FlatForward" in result["constructors"]

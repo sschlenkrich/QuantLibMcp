@@ -26,8 +26,10 @@ without adding authentication first (see the README security note).
 """
 
 import logging
+from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
+import QuantLib as ql
 from mcp.server.fastmcp import FastMCP
 
 from . import operations, resources
@@ -43,6 +45,33 @@ from .repository import (
 # Host pinned to localhost explicitly: the streamable-http transport must
 # never bind a public interface unless deliberately changed here.
 mcp = FastMCP("quantlib", host="127.0.0.1", port=8000)
+
+
+# ----------------------------------------------------------------------------
+# Server information
+# ----------------------------------------------------------------------------
+
+def _server_version() -> str:
+    """This package's installed version ('unknown' when not installed)."""
+    try:
+        return version("QuantLibMcp")
+    except PackageNotFoundError:
+        return "unknown"
+
+
+@mcp.tool()
+def get_version() -> dict:
+    """Return version information for the server and its QuantLib backend.
+
+    Use this to check compatibility before building payloads. Note that
+    ql.__version__ itself is not reachable through constructor expressions:
+    the security whitelist blocks all dunder attributes.
+
+    Returns:
+        Dictionary with 'quantlib' (the QuantLib Python bindings version,
+        e.g. '1.44.1') and 'quantlib_mcp' (this server's package version).
+    """
+    return {"quantlib": ql.__version__, "quantlib_mcp": _server_version()}
 
 
 # ----------------------------------------------------------------------------
