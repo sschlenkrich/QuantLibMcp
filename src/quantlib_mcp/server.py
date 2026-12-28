@@ -16,11 +16,18 @@ Design principles:
   references and unknown methods all produce messages that enumerate the
   valid options, wrapped in coded error responses.
 
-Security note: BUILD resolves constructor expressions with eval() on the
-QuantLib module (builtins removed). Only expose this server to trusted
-clients; it is a local proof of concept, not a hardened deployment.
+Security note: BUILD evaluates constructor expressions against the QuantLib
+module through an AST-whitelist validator (serialization.resolve_constructor):
+only whitelisted names, public attribute access, calls, constants,
+containers and arithmetic operators are allowed — dunder attributes,
+subscripts, imports and other escape hatches are rejected, and every attempt
+is audit-logged (logger 'quantlib_mcp.audit', stderr). The HTTP transport is
+pinned to 127.0.0.1. This is still a local proof of concept, not a hardened
+deployment: do not expose it to untrusted clients or networks (see the
+README security note).
 """
 
+import logging
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
@@ -35,7 +42,9 @@ from .repository import (
     session_evaluation_date,
 )
 
-mcp = FastMCP("quantlib")
+# Host pinned to localhost explicitly: the streamable-http transport must
+# never bind a public interface unless deliberately changed here.
+mcp = FastMCP("quantlib", host="127.0.0.1", port=8000)
 
 
 # ----------------------------------------------------------------------------
@@ -363,13 +372,29 @@ if SERVE_RESOURCE_TOOLS:
 # ----------------------------------------------------------------------------
 
 
+def _configure_logging() -> None:
+    """Route audit logs to stderr (stdio reserves stdout for the MCP protocol).
+
+    no-op if the host application already configured logging (e.g. uvicorn
+    under the streamable-http transport); the audit logger level is pinned
+    so INFO records are emitted regardless of the root level.
+    """
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(name)s %(levelname)s %(message)s",
+    )
+    logging.getLogger("quantlib_mcp.audit").setLevel(logging.INFO)
+
+
 def main_stdio() -> None:
     """Run the MCP server over stdio (default transport)."""
+    _configure_logging()
     mcp.run()
 
 
 def main_http() -> None:
-    """Run the MCP server over the streamable-http transport."""
+    """Run the MCP server over the streamable-http transport (127.0.0.1:8000)."""
+    _configure_logging()
     mcp.run(transport="streamable-http")
 
 

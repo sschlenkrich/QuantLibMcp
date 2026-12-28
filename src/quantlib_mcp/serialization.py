@@ -1,10 +1,11 @@
 """Payload -> QuantLib object conversion (BUILD) and result -> JSON conversion.
 
 QuantLib's SWIG objects have no generic serialise/deserialise framework like
-DiffFusion.jl, and they cannot be pickled. Construction therefore goes
-through ``eval()`` on the QuantLib module (a deliberate design decision for
-this PoC — see the security note in the README), combined with explicit
-typed wrappers for argument values that need conversion:
+DiffFusion.jl, and they cannot be pickled. Construction therefore evaluates
+constructor expressions against the QuantLib module — through an
+AST-whitelist validator, not a raw eval (see resolve_constructor and the
+README security note) — combined with explicit typed wrappers for argument
+values that need conversion:
 
 - ``{"$date": "2026-12-27"}``        -> ql.Date (ISO string, via qDate)
 - ``{"$today": true}``               -> the session's evaluation date
@@ -35,14 +36,16 @@ typed wrappers for argument values that need conversion:
 
 Plain scalars, lists and dicts pass through (recursively converted). The
 ``constructor`` of a payload is either a simple name (resolved as
-``ql.<name>``) or a full Python expression evaluated in a namespace
-containing ``ql``, all converter functions of ``quantlib_mcp.converters``
-(e.g. ``qSettlementType("CASH")``, ``qHestonProcessDiscretization("REFLECTION")``),
-and ``eval_date`` (the session's evaluation date, when operating in a
-session), with builtins removed. Converters without a dedicated ``$``
-wrapper are used through these constructor expressions.
+``ql.<name>``) or an expression built from whitelisted names (``ql``,
+``QuantLib``, ``eval_date``, the converter functions), public attribute
+access, calls, constants, lists/tuples/dicts and arithmetic operators —
+validated node-by-node against an AST whitelist before evaluation (see
+resolve_constructor). Converters without a dedicated ``$`` wrapper are used
+through these constructor expressions.
 """
 
+import ast
+import logging
 import re
 
 import QuantLib as ql
@@ -118,6 +121,11 @@ from .converters.swaption import qCashAnnuityModel, qSettlementMethod, qSettleme
 from .converters.termstructures import qCompounding
 from .converters.volatilities import qBlackVolTimeExtrapolation, qVolatilityType
 from .repository import entry_typename, make_entry
+
+audit_logger = logging.getLogger("quantlib_mcp.audit")
+"""Audit log for constructor expressions (every resolution attempt is
+recorded; rejected expressions at WARNING). Configure handlers in the
+server entry points; records go to stderr, never stdout (stdio transport)."""
 
 VALUE_WRAPPERS = (
     "$date",
@@ -227,22 +235,116 @@ _EVAL_NAMESPACE = {
 }
 
 
+_ALLOWED_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.Div)
+_ALLOWED_UNARYOPS = (ast.UAdd, ast.USub)
+_ALLOWED_CONSTANT_TYPES = (str, int, float, bool, type(None))
+
+
+def _validate_constructor_node(node: ast.AST, allowed_names: set) -> None:
+    """Validate one AST node of a constructor expression against the whitelist.
+
+    Allowed: whitelisted names, public attribute access (no ``_``-prefixed
+    attributes — this blocks ``__builtins__``, ``__globals__``, ``__class__``
+    and every other dunder escape), calls (no starred args, no ``**``
+    expansion), str/int/float/bool/None constants, lists/tuples/dicts (no
+    ``**`` expansion), and arithmetic operators. Everything else —
+    subscripts, f-strings, comprehensions, lambdas, conditionals, comparisons,
+    boolean ops, attribute access on dunder names — is rejected with a
+    self-describing ValueError. Operands are validated recursively, so
+    allowed operators only ever combine already-validated values.
+    """
+    if isinstance(node, ast.Expression):
+        _validate_constructor_node(node.body, allowed_names)
+    elif isinstance(node, ast.Name):
+        if node.id not in allowed_names:
+            raise ValueError(
+                f"Unknown name {node.id!r} in constructor expression. "
+                f"Allowed names: {', '.join(sorted(allowed_names))}"
+            )
+    elif isinstance(node, ast.Attribute):
+        if node.attr.startswith("_"):
+            raise ValueError(
+                f"Attribute {node.attr!r} is not allowed in constructor expressions: "
+                "private/dunder attributes are blocked."
+            )
+        _validate_constructor_node(node.value, allowed_names)
+    elif isinstance(node, ast.Call):
+        _validate_constructor_node(node.func, allowed_names)
+        for arg in node.args:
+            if isinstance(arg, ast.Starred):
+                raise ValueError("Starred arguments (*args) are not allowed in constructor expressions.")
+            _validate_constructor_node(arg, allowed_names)
+        for keyword in node.keywords:
+            if keyword.arg is None:
+                raise ValueError("**kwargs expansion is not allowed in constructor expressions.")
+            _validate_constructor_node(keyword.value, allowed_names)
+    elif isinstance(node, ast.Constant):
+        if not isinstance(node.value, _ALLOWED_CONSTANT_TYPES):
+            raise ValueError(
+                f"Constant of type {type(node.value).__name__} is not allowed in "
+                "constructor expressions; only str/int/float/bool/None are."
+            )
+    elif isinstance(node, (ast.List, ast.Tuple)):
+        for elt in node.elts:
+            _validate_constructor_node(elt, allowed_names)
+    elif isinstance(node, ast.Dict):
+        for key, value in zip(node.keys, node.values):
+            if key is None:
+                raise ValueError("Dict ** expansion is not allowed in constructor expressions.")
+            _validate_constructor_node(key, allowed_names)
+            _validate_constructor_node(value, allowed_names)
+    elif isinstance(node, ast.BinOp):
+        if not isinstance(node.op, _ALLOWED_BINOPS):
+            raise ValueError(
+                f"Operator {type(node.op).__name__} is not allowed in constructor "
+                "expressions; only +, -, * and / are."
+            )
+        _validate_constructor_node(node.left, allowed_names)
+        _validate_constructor_node(node.right, allowed_names)
+    elif isinstance(node, ast.UnaryOp):
+        if not isinstance(node.op, _ALLOWED_UNARYOPS):
+            raise ValueError(
+                f"Unary operator {type(node.op).__name__} is not allowed in constructor expressions."
+            )
+        _validate_constructor_node(node.operand, allowed_names)
+    else:
+        raise ValueError(
+            f"Construct {type(node).__name__} is not allowed in constructor expressions. "
+            "Allowed: whitelisted names, public attribute access, calls, "
+            "str/int/float/bool/None constants, lists/tuples/dicts, and +, -, *, / operators."
+        )
+
+
 def resolve_constructor(constructor: str, evaluation_date: ql.Date | None = None):
     """Resolve a constructor name or expression to a QuantLib object/callable.
 
     Simple identifiers are resolved as ``ql.<name>`` unless they name a
     variable of the evaluation namespace itself (e.g. ``eval_date`` or a
-    converter function); anything else is evaluated as a Python expression
-    in that namespace (builtins removed), which also contains ``eval_date``
-    — the session's evaluation date — when one is provided. Raises whatever
-    eval/attribute access raises.
+    converter function). Anything else is parsed with ``ast`` and validated
+    node-by-node against a whitelist (see _validate_constructor_node) before
+    being evaluated in a namespace containing ``ql``, the converter
+    functions, and ``eval_date`` (the session's evaluation date, when one is
+    provided), with builtins removed as defense in depth. Every attempt is
+    recorded in the ``quantlib_mcp.audit`` log; rejected expressions are
+    logged at WARNING. Raises ValueError (self-describing) on syntax errors
+    and disallowed constructs; evaluation errors propagate.
     """
     name = constructor.strip()
     namespace = dict(_EVAL_NAMESPACE)
     if evaluation_date is not None:
         namespace["eval_date"] = evaluation_date
     expr = f"ql.{name}" if _IDENTIFIER.match(name) and name not in namespace else name
-    return eval(expr, {"__builtins__": {}}, namespace)
+    audit_logger.info("constructor expression: %r", constructor)
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as e:
+        raise ValueError(f"Invalid constructor expression {constructor!r}: syntax error: {e}") from e
+    try:
+        _validate_constructor_node(tree, set(namespace))
+    except ValueError as e:
+        audit_logger.warning("rejected constructor expression %r: %s", constructor, e)
+        raise
+    return eval(compile(tree, "<constructor>", "eval"), {"__builtins__": {}}, namespace)
 
 
 def _apply_wrapper(key: str, raw, repo, evaluation_date: ql.Date | None = None) -> object:

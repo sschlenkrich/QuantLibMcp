@@ -31,6 +31,7 @@ from .repository import (
 )
 from .serialization import (
     AUTO_ALIAS_PREFIX,
+    audit_logger,
     build_object,
     convert_value,
     jsonify_result,
@@ -158,6 +159,8 @@ def post_object(session_id: str, alias: str, payload, override: bool = True, ope
 
     with _QL_LOCK:
         evaluation_date = _anchor_evaluation_date(session_id)
+        constructor = payload.get("constructor") if isinstance(payload, dict) else payload
+        audit_logger.info("BUILD session=%s alias=%r constructor=%r", session_id, alias, constructor)
         try:
             obj = build_object(payload, repo, evaluation_date)
         except Exception as e:

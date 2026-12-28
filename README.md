@@ -126,10 +126,12 @@ BUILD payloads look like:
 ```
 
 - `constructor` (required): a simple name is resolved as `ql.<name>`; any
-  other string is evaluated as a Python expression in a namespace containing
-  `ql`, all converter functions of `quantlib_mcp.converters` (e.g.
+  other string is an expression built from whitelisted names (`ql`, all
+  converter functions of `quantlib_mcp.converters` (e.g.
   `qSettlementType("CASH")`, `qHestonProcessDiscretization("REFLECTION")`),
-  and `eval_date` (the session's evaluation date) — builtins removed —
+  and `eval_date` (the session's evaluation date)), public attribute access,
+  calls, constants, containers and `+ - * /` operators — validated against an
+  AST whitelist before evaluation (see the security note) —
   e.g. `"ql.ActualActual(ql.ActualActual.ISMA)"`,
   `"ql.EuropeanExercise(eval_date + 365)"`, or
   `"ql.Schedule(..., qDateGenerationRule('BACKWARD'), ...)"`. Converters
@@ -224,13 +226,47 @@ above, bounded by the deterministic alias scheme.
 
 The full payload sequence is served as `example://black-scholes`.
 
-## Security note (eval)
+## Security note (constructor evaluation)
 
-BUILD resolves constructor expressions with `eval()` on the QuantLib module
-with builtins removed — a deliberate design decision for this PoC (the
-reference server similarly evals constructor names in the DiffFusion module).
-This is **arbitrary code execution by design**: only expose the server to
-trusted clients. It is a local proof of concept, not a hardened deployment.
+BUILD evaluates constructor expressions against the QuantLib module. Since
+the raw-`eval` version of this server was demonstrably escapable
+(`ql.__builtins__`, `function.__globals__`, `__class__` walks all reached
+full builtins despite `{"__builtins__": {}}`), expressions are now parsed
+with `ast` and validated node-by-node against a whitelist
+(`serialization._validate_constructor_node`) **before** evaluation:
+
+- **Allowed**: whitelisted names (`ql`, `QuantLib`, `eval_date`, the
+  converter functions), public attribute access, calls (no `*args`/`**kwargs`
+  expansion), str/int/float/bool/None constants, lists/tuples/dicts, and
+  `+ - * /` operators (operands are validated recursively).
+- **Rejected** with a self-describing `ValueError` (surfaced as coded error
+  1007 on BUILD): dunder/private attributes (`__builtins__`, `__globals__`,
+  `__class__`, ...), subscripts, f-strings, comprehensions, lambdas,
+  conditionals, comparisons, boolean ops, walrus, starred args, `**`
+  expansion, unknown names (`__import__`, `open`, `eval`, ...), and
+  non-whitelisted operators.
+
+Every resolution attempt is recorded in the `quantlib_mcp.audit` log
+(INFO; rejections at WARNING), and BUILDs are logged with session id, alias
+and constructor string. Server entry points route logs to stderr (stdout is
+reserved for the MCP stdio protocol).
+
+Residual risk and deployment guidance:
+
+- The whitelist still permits calling public `ql.*` attributes — that is the
+  intended capability, but it is not a formal sandbox. A determined attacker
+  may find chains through public SWIG attributes; treat the server as
+  executing QuantLib code on behalf of its clients.
+- The HTTP transport is pinned to `127.0.0.1:8000` in code. **Do not expose
+  it through a reverse proxy or bind it to a public interface without adding
+  authentication first** — an exposed server lets any client execute
+  QuantLib code on the host.
+- With LLM clients, remember prompt injection: content the agent reads can
+  manipulate it into emitting malicious tool calls, so "the user is trusted"
+  does not fully cover the client.
+- This remains a local proof of concept, not a hardened deployment. Stronger
+  isolation (subprocess with dropped privileges, containers) is the answer if
+  clients ever become untrusted.
 
 ## Evaluation-date note
 
@@ -358,7 +394,7 @@ Python bindings). Deliberately not copied:
 pytest
 ```
 
-316 tests: converter-level tests (ISO round-trips, aliasing, exact 30/360
+358 tests: converter-level tests (ISO round-trips, aliasing, exact 30/360
 year fractions, self-describing errors, ~90 parametrized cases covering
 every ported enum converter plus the instance-returning ones and the
 expanded calendar set), repository/operations unit tests (coded errors
@@ -368,7 +404,9 @@ ones, `{alias}` refs, eval constructors incl. `eval_date` and converter
 function calls, result JSON-ification), result-serialization tests (leg
 flattening incl. defensive missing-fixing handling and forecasts, `@`-
 auto-registration incl. determinism, index paths, the `thisown` guard and
-parent-deletion survival, hard `@` reservation, entry metadata), and
+parent-deletion survival, hard `@` reservation, entry metadata),
+constructor-safety tests (24 blocked escape constructs, legitimate-pattern
+regressions, audit logging), and
 component tests walking the full Black-Scholes workflow through the tool
 functions (npv ≈ 10.45 at r = 5%, ≈ 9.41 at r = 3%, exact T = 1.0 with a
 fixed session date) plus introspection, resources and bridge tools.
