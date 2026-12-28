@@ -7,6 +7,8 @@ serialised payloads that **BUILD QuantLib objects** into a session **object
 repository** under aliases, reference those objects via `"{alias}"` strings,
 and read computed values back with **method calls**.
 
+![LLM Preview](./docs/preview.png)
+
 ## Architecture
 
 ```
