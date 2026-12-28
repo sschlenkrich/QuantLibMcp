@@ -12,22 +12,22 @@ and read computed values back with **method calls**.
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────────────┐
 │  Layer 1 — FastMCP tools (src/quantlib_mcp/server.py)    │
 │  session / repository / introspection tools; plain JSON  │
 │  in, plain JSON out; docstrings are the LLM-facing schema│
-├─────────────────────────────────────────────────────────┤
+├──────────────────────────────────────────────────────────┤
 │  Layer 2 — operations + serialization                    │
 │  (operations.py, serialization.py, repository.py,        │
 │  errors.py, resources.py)                                │
-├─────────────────────────────────────────────────────────┤
+├──────────────────────────────────────────────────────────┤
 │  Layer 3 — converter core (src/quantlib_mcp/converters/) │
 │  string → QuantLib type dictionaries and functions;      │
 │  used by the $-wrappers to convert payload arguments     │
-├─────────────────────────────────────────────────────────┤
+├──────────────────────────────────────────────────────────┤
 │  Layer 4 — QuantLib (C++ core via the QuantLib Python    │
 │  bindings)                                               │
-└─────────────────────────────────────────────────────────┘
+└──────────────────────────────────────────────────────────┘
 ```
 
 The converter layer (`src/quantlib_mcp/converters/`) maps human-readable
