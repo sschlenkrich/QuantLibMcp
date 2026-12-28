@@ -1,11 +1,9 @@
 """Optimizer converters.
 
-The dictionaries are copied verbatim from ``quantlib_xloil/optimizers.py`` in
-the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
-values raise a ValueError listing all valid keys. Note that the fork's
+The dictionaries map end-criteria and reset-scheme strings to their QuantLib
+enums. Invalid values raise a ValueError listing all valid keys. Note that
 ``QL_END_CRITERIA_TYPE`` maps its UNKNOWN sentinel to
-``ql.EndCriteria.Unknown`` (not the generic -1); this copy keeps that.
+``ql.EndCriteria.Unknown`` (not the generic -1).
 """
 
 import QuantLib as ql

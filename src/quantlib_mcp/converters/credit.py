@@ -1,10 +1,8 @@
 """Credit converters.
 
-``QL_PROTECTION_SIDE`` is copied verbatim from ``quantlib_xloil/credit.py`` in
-the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
-values raise a ValueError listing all valid keys; the UNKNOWN sentinel key is
-kept but excluded from lookup.
+``QL_PROTECTION_SIDE`` maps protection-side strings to ``ql.Protection``
+enums. Invalid values raise a ValueError listing all valid keys; the UNKNOWN
+sentinel key is kept in the dictionary but excluded from lookup.
 """
 
 import QuantLib as ql

@@ -1,9 +1,7 @@
 """Money converters.
 
-``QL_MONEY_CONVERSION_TYPE`` is copied verbatim from ``quantlib_xloil/money.py``
-in the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
-values raise a ValueError listing all valid keys.
+``QL_MONEY_CONVERSION_TYPE`` maps conversion-type strings to ``ql.Money``
+enums. Invalid values raise a ValueError listing all valid keys.
 """
 
 import QuantLib as ql

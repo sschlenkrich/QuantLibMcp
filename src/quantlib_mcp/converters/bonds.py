@@ -1,16 +1,9 @@
 """Bond converters.
 
-The dictionaries are copied from ``quantlib_xloil/bonds.py`` in the
-QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork:
-
-- the ``xloil`` Excel layer is not copied; invalid values raise a ValueError
-  listing all valid keys,
-- the fork also defines a second ``_qBondPriceType`` in ``ratehelpers.py``
-  whose ``QL_BOND_PRICE_TYPE`` maps CLEAN/DIRTY swapped (CLEAN -> Dirty,
-  DIRTY -> Clean); that copy is a bug and is not ported — this module's
-  mapping (CLEAN -> ql.BondPrice.Clean, DIRTY -> ql.BondPrice.Dirty) is the
-  single bond price type converter.
+``QL_BOND_PRICE_TYPE`` maps to ``ql.BondPrice.Clean`` / ``ql.BondPrice.Dirty``
+and ``QL_CALLABILITY_TYPE`` to ``ql.Callability`` enums. Invalid values raise
+a ValueError listing all valid keys. ``qBondPriceType`` is the single bond
+price type converter of the package.
 """
 
 import QuantLib as ql

@@ -1,11 +1,10 @@
-"""Repository operations shared by the MCP tools (port of DiffFusionServerMcp.jl src/lib/Operations.jl).
+"""Repository operations shared by the MCP tools.
 
 All functions return OrderedDict payloads: coded error responses
-(``error_code``) or success responses (``success_code``) from errors.py,
-mirroring the reference server. Converter ValueErrors raised during BUILD
-are wrapped into BuildObjectError (1007) with their self-describing message
-preserved, plus an appended hint pointing at the introspection tools — the
-same pattern the reference uses for upstream validation errors.
+(``error_code``) or success responses (``success_code``) from errors.py.
+Converter ValueErrors raised during BUILD are wrapped into BuildObjectError
+(1007) with their self-describing message preserved, plus an appended hint
+pointing at the introspection tools.
 
 Every BUILD and method call anchors the process-global ``ql.Settings``
 evaluation date to the *session's* evaluation date (set at create_session)
@@ -95,7 +94,7 @@ def get_object(session_id: str, alias: str) -> dict:
     """Read one repository object.
 
     Returns the posted payload echo plus the built object's typename —
-    QuantLib objects have no round-trip serialiser like DiffFusion.jl's, so
+    QuantLib objects have no round-trip serialiser, so
     the payload is the serialised form. Use call_method_tool to read
     computed values off the stored object. Entries auto-registered from
     method-call results (``@``-prefixed aliases) additionally return their
@@ -263,7 +262,7 @@ def call_method(session_id: str, alias: str, method: str, args: list = None, kwa
 
 
 # ----------------------------------------------------------------------------
-# Introspection (port of find_constructors / explain_constructor)
+# Introspection
 # ----------------------------------------------------------------------------
 
 

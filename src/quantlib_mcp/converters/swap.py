@@ -1,10 +1,9 @@
 """Swap converters.
 
-The dictionaries are copied verbatim from ``quantlib_xloil/swap.py`` in the
-QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
-values raise a ValueError listing all valid keys. ``_qSwapType`` keeps the
-fork's int/float handling (JSON payloads may carry plain numbers).
+The dictionaries map swap-type strings to ``ql.Swap`` and
+``ql.MtMCrossCurrencyBasisSwap`` enums. Invalid values raise a ValueError
+listing all valid keys. ``_qSwapType`` also accepts plain numbers (JSON
+payloads may carry 1 / -1).
 """
 
 import QuantLib as ql

@@ -1,17 +1,13 @@
 """Barrier option converters.
 
-The dictionaries are copied verbatim from ``quantlib_xloil/barrieroptions.py``
-in the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork:
+The dictionaries map barrier strings to ``ql.Barrier``, ``ql.PartialBarrier``
+and ``ql.DoubleBarrier`` enums. Invalid values raise a ValueError listing all
+valid keys; UNKNOWN sentinel keys are kept in the dictionaries but excluded
+from lookup.
 
-- the ``xloil`` Excel layer is not copied; invalid values raise a ValueError
-  listing all valid keys; UNKNOWN sentinel keys are kept but excluded from
-  lookup,
-- the fork's ``QL_VANNA_VOLGA_DOUBLE_BARRIER_ENGINE_TYPE`` /
-  ``_qVannaVolgaDoubleBarrierEngineType`` are not copied: they resolve to
-  engine *classes* (``ql.VannaVolgaIKDoubleBarrierEngine`` etc.), which are
-  constructed via ``$call`` payloads in the MCP server rather than converted
-  from strings.
+Barrier engine classes (e.g. ``ql.VannaVolgaIKDoubleBarrierEngine``) are not
+converted from strings; they are constructed via ``$call`` payloads or
+constructor expressions.
 """
 
 import QuantLib as ql

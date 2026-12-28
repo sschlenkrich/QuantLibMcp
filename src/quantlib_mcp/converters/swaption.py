@@ -1,10 +1,9 @@
 """Swaption converters.
 
-The dictionaries are copied verbatim from ``quantlib_xloil/swaption.py`` in the
-QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
-values raise a ValueError listing all valid keys; UNKNOWN sentinel keys are
-kept but excluded from lookup.
+The dictionaries map settlement type, settlement method, swaption price type
+and cash annuity model strings to their QuantLib enums. Invalid values raise
+a ValueError listing all valid keys; UNKNOWN sentinel keys are kept in the
+dictionaries but excluded from lookup.
 """
 
 import QuantLib as ql

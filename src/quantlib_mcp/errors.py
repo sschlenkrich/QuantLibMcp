@@ -1,12 +1,8 @@
 """Coded error and success responses.
 
-Ported from DiffFusionServerMcp.jl ``src/lib/Errors.jl`` and ``Success.jl``.
-Error codes keep the reference's numbering where the semantics match
-(1001 UnknownSessionId, 1003 AliasNotFound, 1007 BuildObjectError, ...);
-1015+ are QuantLibMcp-specific. Operations return these dictionaries
-instead of raising, so MCP clients receive structured, self-describing
-errors; converter ValueErrors are wrapped into BuildObjectError (1007)
-with their message preserved.
+Operations return these dictionaries instead of raising, so MCP clients
+receive structured, self-describing errors; converter ValueErrors are
+wrapped into BuildObjectError (1007) with their message preserved.
 """
 
 from collections import OrderedDict

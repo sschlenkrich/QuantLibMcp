@@ -1,11 +1,9 @@
 """Currency converters.
 
-``QL_CURRENCIES`` is copied verbatim from ``quantlib_xloil/currencies.py`` in
-the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil); all
-entries were verified to exist in the QuantLib Python bindings. Entries are
-currency classes, resolved with ``enum_instance`` (which calls the class).
-Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
-codes raise a ValueError listing all valid keys.
+``QL_CURRENCIES`` maps ISO currency codes (including cryptocurrencies) to
+``ql.Currency`` classes, resolved with ``enum_instance`` (which calls the
+class); every entry was verified to exist in the QuantLib Python bindings.
+Invalid codes raise a ValueError listing all valid keys.
 """
 
 import QuantLib as ql

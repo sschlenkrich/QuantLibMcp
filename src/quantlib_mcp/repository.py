@@ -1,4 +1,4 @@
-"""Session object repositories (port of DiffFusionServerMcp.jl src/lib/Repository.jl).
+"""Session object repositories.
 
 The global dictionary maps session_id -> session dict with keys:
 
@@ -8,16 +8,14 @@ The global dictionary maps session_id -> session dict with keys:
 - ``objects``: OrderedDict(alias -> entry), where each entry is a dict with
   keys ``object`` (the stored value: a QuantLib object for BUILD, the raw
   JSON value for COPY), ``payload`` (the originally posted JSON payload,
-  echoed back by GET since QuantLib objects have no round-trip serialiser
-  like DiffFusion.jl's) and ``typename`` (display name of the type).
+  echoed back by GET since QuantLib objects have no round-trip serialiser)
+  and ``typename`` (display name of the type).
   Entries auto-registered from method-call results additionally carry
   ``auto`` (True) and ``origin`` (parent alias, method, index path) — see
   serialization.py.
 
-Unlike the reference, repositories start empty: the reference pre-populates
-static DiffFusion objects (booleans, enum values) because its serialisation
-format references them by alias; QuantLibMcp payloads use typed $-wrappers
-instead, so no pre-population is needed.
+Repositories start empty: payloads use typed $-wrappers, so no
+pre-population is needed.
 """
 
 import uuid

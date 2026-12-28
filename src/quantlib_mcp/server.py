@@ -1,11 +1,10 @@
 """FastMCP server exposing QuantLib through a session-based object repository.
 
-Modeled on DiffFusionServerMcp.jl (see the README's "Design lineage"
-section): LLM clients create a session, post serialised payloads that BUILD
-QuantLib objects into the session repository under aliases, reference those
-objects via "{alias}" strings, and read computed values back with method
-calls. All tools return plain JSON; errors are coded, self-describing
-responses (see errors.py).
+LLM clients create a session, post serialised payloads that BUILD QuantLib
+objects into the session repository under aliases, reference those objects
+via "{alias}" strings, and read computed values back with method calls. All
+tools return plain JSON; errors are coded, self-describing responses (see
+errors.py).
 
 Design principles:
 - Explicit state, stateless calls. Repository state lives in named sessions
@@ -22,9 +21,8 @@ only whitelisted names, public attribute access, calls, constants,
 containers and arithmetic operators are allowed — dunder attributes,
 subscripts, imports and other escape hatches are rejected, and every attempt
 is audit-logged (logger 'quantlib_mcp.audit', stderr). The HTTP transport is
-pinned to 127.0.0.1. This is still a local proof of concept, not a hardened
-deployment: do not expose it to untrusted clients or networks (see the
-README security note).
+pinned to 127.0.0.1. Do not expose it to untrusted clients or networks
+without adding authentication first (see the README security note).
 """
 
 import logging

@@ -1,10 +1,9 @@
 """Schedule converters.
 
-``QL_DATEGENERATION_RULE`` is copied verbatim from ``quantlib_xloil/scheduler.py``
-in the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork: the ``xloil`` converter/func decorators (the Excel
-layer) are not copied; invalid rules raise a ValueError listing all valid
-keys; the UNKNOWN sentinel key is kept but excluded from lookup.
+``QL_DATEGENERATION_RULE`` maps date-generation-rule strings to
+``ql.DateGeneration`` enums. Invalid rules raise a ValueError listing all
+valid keys; the UNKNOWN sentinel key is kept in the dictionary but excluded
+from lookup.
 """
 
 import QuantLib as ql

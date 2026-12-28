@@ -1,11 +1,9 @@
 """Basket option converters.
 
-``QL_OPERATOR_SPLITTING_SPREAD_ENGINE_ORDER`` is copied verbatim from
-``quantlib_xloil/basketoptions.py`` in the QuantLibXlOil fork
-(https://github.com/sschlenkrich/QuantLibXlOil). Adaptations vs. the fork:
-the ``xloil`` Excel layer is not copied; invalid values raise a ValueError
-listing all valid keys; the UNKNOWN sentinel key is kept but excluded from
-lookup.
+``QL_OPERATOR_SPLITTING_SPREAD_ENGINE_ORDER`` maps engine-order strings to
+``ql.OperatorSplittingSpreadEngine`` enums. Invalid values raise a ValueError
+listing all valid keys; the UNKNOWN sentinel key is kept in the dictionary
+but excluded from lookup.
 """
 
 import QuantLib as ql

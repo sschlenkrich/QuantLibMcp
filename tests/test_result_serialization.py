@@ -75,7 +75,7 @@ def test_jsonify_result_pure_mode_keeps_fallback_without_repo():
     assert "repr" in out
 
 
-# --- leg flattening (the reported issue) --------------------------------------
+# --- leg flattening ------------------------------------------------------------
 
 
 def test_fixed_leg_flattens_to_coupon_dicts(swap_sid):

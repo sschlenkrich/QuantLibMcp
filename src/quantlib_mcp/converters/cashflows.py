@@ -1,14 +1,12 @@
 """Cash flow converters.
 
-The dictionaries are copied verbatim from ``quantlib_xloil/cashflows.py`` in
-the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork:
+The dictionaries map duration-type, rate-averaging, timing-adjustment,
+yield-curve-model and stub-index-selection strings to their QuantLib enums.
+Invalid values raise a ValueError listing all valid keys; UNKNOWN sentinel
+keys are kept in the dictionaries but excluded from lookup.
 
-- the ``xloil`` Excel layer is not copied; invalid values raise a ValueError
-  listing all valid keys; UNKNOWN sentinel keys are kept but excluded from
-  lookup,
-- the fork's ``qQuoteHandle`` converter is not copied: the MCP server builds
-  handles via the ``$call`` wrapper and the plain ``QuoteHandle`` constructor.
+Quote handles are not converted from strings; the server builds them via the
+``$call`` wrapper and the plain ``QuoteHandle`` constructor.
 """
 
 import QuantLib as ql

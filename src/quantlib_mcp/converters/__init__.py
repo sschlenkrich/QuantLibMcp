@@ -1,9 +1,9 @@
 """Converter layer: plain JSON values to QuantLib types and back.
 
-The dictionaries and conversion functions are copies, adapted from the
-QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil); see each
-module's docstring for the adaptations. A later reconciliation with a shared
-converter core is possible but out of scope for this PoC.
+Each module maps strings to QuantLib types via dictionaries and conversion
+functions. Conventions across the layer: invalid values raise a
+self-describing ValueError that enumerates the valid keys, and UNKNOWN
+sentinel keys are kept in the dictionaries but excluded from lookup.
 """
 
 from . import (

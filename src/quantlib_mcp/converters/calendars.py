@@ -1,26 +1,22 @@
 """Calendar converters.
 
-The pattern is copied from ``quantlib_xloil/calendars.py`` in the QuantLibXlOil
-fork (https://github.com/sschlenkrich/QuantLibXlOil): entries are classes or
-zero-arg lambda factories, resolved with ``enum_instance``.
+``QL_CALENDAR`` maps calendar names to ``ql.Calendar`` classes or zero-arg
+lambda factories, resolved with ``enum_instance``; every entry was verified
+to evaluate against the QuantLib Python bindings. Invalid names raise a
+ValueError listing all valid keys; the UNKNOWN sentinel key is kept in the
+dictionary but excluded from lookup.
 
-The dictionary now carries the fork's full calendar set; every entry was
-verified to evaluate against the QuantLib Python bindings (QuantLib 1.44.1).
-Adaptations vs. the fork:
+Market notes:
 
 - ``EURIBOR SWAP CALENDAR`` -> TARGET (Euribor fixings follow TARGET days),
 - ``LIBOR SWAP CALENDAR`` -> UnitedKingdom (Libor was fixed in London),
 - ``NETHERLANDS`` -> TARGET proxy: the QuantLib Python bindings expose no
   Netherlands calendar class,
 - ``NYSE``, ``SOFR``, ``US GOVERNMENTBOND``, ``UK``, ``GBR``, ``TOKYO`` are
-  aliases kept from the earlier liquid-markets subset,
-- the fork's ``BESPOKECALENDAR`` / ``JOINTCALENDAR`` dictionary entries and
-  its ``BESPOKECALENDAR(...)`` / ``JOINTCALENDAR(...)`` string syntax (with
-  its name registries) are out of scope for the PoC and not copied; the
-  joint calendar *rule* enum (``QL_JOINTCALENDARRULE``) is ported so
-  ``ql.JointCalendar`` can be built via constructor expressions,
-- invalid names raise a ValueError listing all valid keys; the UNKNOWN
-  sentinel key is kept but excluded from lookup.
+  convenience aliases,
+- bespoke and joint calendars (``ql.BespokeCalendar``, ``ql.JointCalendar``)
+  are not converted from strings; the joint calendar rule enum
+  (``QL_JOINTCALENDARRULE``) is available for constructor expressions.
 
 Note on display names: in QuantLib >= 1.44 the Germany calendar markets are
 named "German settlement", "Frankfurt stock exchange", "Xetra" and "Eurex"

@@ -1,11 +1,9 @@
 """Payoff converters.
 
-``QL_OPTION_TYPE`` is copied verbatim from ``quantlib_xloil/payoffs.py`` in the
-QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
-values raise a ValueError listing all valid keys; the UNKNOWN sentinel key is
-kept but excluded from lookup. This module now backs the ``$optiontype``
-wrapper (previously an inline dictionary in ``serialization.py``).
+``QL_OPTION_TYPE`` maps option-type strings to ``ql.Option.Call`` /
+``ql.Option.Put``. Invalid values raise a ValueError listing all valid keys;
+the UNKNOWN sentinel key is kept in the dictionary but excluded from lookup.
+This module backs the ``$optiontype`` wrapper.
 """
 
 import QuantLib as ql

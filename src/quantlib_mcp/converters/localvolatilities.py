@@ -1,11 +1,9 @@
 """Local volatility converters.
 
-``QL_FIXEDLOCALVOL_SURFACE_EXTRAPOLATION`` is copied verbatim from
-``quantlib_xloil/localvolatilities.py`` in the QuantLibXlOil fork
-(https://github.com/sschlenkrich/QuantLibXlOil). Adaptations vs. the fork:
-the ``xloil`` Excel layer is not copied; invalid values raise a ValueError
-listing all valid keys; the UNKNOWN sentinel key is kept but excluded from
-lookup.
+``QL_FIXEDLOCALVOL_SURFACE_EXTRAPOLATION`` maps extrapolation strings to
+``ql.FixedLocalVolSurface`` enums. Invalid values raise a ValueError listing
+all valid keys; the UNKNOWN sentinel key is kept in the dictionary but
+excluded from lookup.
 """
 
 import QuantLib as ql

@@ -1,20 +1,17 @@
 """Option engine converters.
 
-The dictionaries are copied verbatim from ``quantlib_xloil/options.py`` in the
-QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork:
+The dictionaries map option-engine parameter strings to QuantLib enums,
+name strings or instances. Invalid values raise a ValueError listing all
+valid keys; UNKNOWN sentinel keys are kept in the dictionaries but excluded
+from lookup.
 
-- the ``xloil`` Excel layer is not copied; invalid values raise a ValueError
-  listing all valid keys; UNKNOWN sentinel keys are kept but excluded from
-  lookup,
-- the fork's ``QL_FOURIER_INTEGRATION`` / ``_qAnalyticHestonEngineIntegration``
-  are not copied: they resolve to integration *functions*
-  (``ql.FourierIntegration.simpson`` etc.), which are passed via constructor
-  expressions in the MCP server rather than converted from strings,
-- ``QL_BINOMIAL_ENGINE_TYPE`` and ``QL_MC_TRAITS`` map to the plain strings
-  the fork's engine-builder functions expect (e.g. "coxrossrubinstein"),
+- ``QL_BINOMIAL_ENGINE_TYPE`` and ``QL_MC_TRAITS`` map to plain name strings
+  (e.g. "coxrossrubinstein"),
 - ``QL_FDM_SCHEME_DESC`` and ``QL_QD_FP_ITERATION_SCHEME`` map to instances
-  created at module import (as in the fork).
+  created at module import,
+- Fourier integration methods (``ql.FourierIntegration.simpson`` etc.) are
+  functions, not values: they are passed via constructor expressions rather
+  than converted from strings.
 """
 
 import QuantLib as ql

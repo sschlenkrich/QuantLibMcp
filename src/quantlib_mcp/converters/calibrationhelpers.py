@@ -1,11 +1,9 @@
 """Calibration helper converters.
 
-``QL_BLACK_CALIBRATION_HELPER_ERROR_TYPE`` is copied verbatim from
-``quantlib_xloil/calibrationhelpers.py`` in the QuantLibXlOil fork
-(https://github.com/sschlenkrich/QuantLibXlOil). Adaptations vs. the fork:
-the ``xloil`` Excel layer is not copied; invalid values raise a ValueError
-listing all valid keys; the UNKNOWN sentinel key is kept but excluded from
-lookup.
+``QL_BLACK_CALIBRATION_HELPER_ERROR_TYPE`` maps error-type strings to
+``ql.BlackCalibrationHelper`` enums. Invalid values raise a ValueError
+listing all valid keys; the UNKNOWN sentinel key is kept in the dictionary
+but excluded from lookup.
 """
 
 import QuantLib as ql

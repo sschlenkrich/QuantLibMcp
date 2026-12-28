@@ -1,5 +1,4 @@
-"""Tests for the session repository and operations layer (port of the
-reference server's unit tests for Repository.jl / Operations.jl)."""
+"""Tests for the session repository and operations layer."""
 
 import pytest
 import QuantLib as ql

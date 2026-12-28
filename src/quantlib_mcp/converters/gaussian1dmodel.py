@@ -1,11 +1,9 @@
 """Gaussian 1d model converters.
 
-``QL_GAUSSIAN1D_PROBABILITIES`` is copied verbatim from
-``quantlib_xloil/gaussian1dmodel.py`` in the QuantLibXlOil fork
-(https://github.com/sschlenkrich/QuantLibXlOil). Adaptations vs. the fork:
-the ``xloil`` Excel layer is not copied; invalid values raise a ValueError
-listing all valid keys; the UNKNOWN sentinel key is kept but excluded from
-lookup.
+``QL_GAUSSIAN1D_PROBABILITIES`` maps probability strings to
+``ql.Gaussian1dSwaptionEngine`` enums. Invalid values raise a ValueError
+listing all valid keys; the UNKNOWN sentinel key is kept in the dictionary
+but excluded from lookup.
 """
 
 import QuantLib as ql

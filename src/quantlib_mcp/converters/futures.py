@@ -1,10 +1,9 @@
 """Futures converters (perpetual futures).
 
-The dictionaries are copied verbatim from ``quantlib_xloil/futures.py`` in the
-QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
-values raise a ValueError listing all valid keys; UNKNOWN sentinel keys are
-kept but excluded from lookup.
+The dictionaries map perpetual-futures payoff, funding and engine
+interpolation strings to their QuantLib enums. Invalid values raise a
+ValueError listing all valid keys; UNKNOWN sentinel keys are kept in the
+dictionaries but excluded from lookup.
 """
 
 import QuantLib as ql

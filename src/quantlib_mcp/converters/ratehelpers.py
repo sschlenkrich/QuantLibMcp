@@ -1,16 +1,9 @@
 """Rate helper converters.
 
-The dictionaries are copied verbatim from ``quantlib_xloil/ratehelpers.py`` in
-the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork:
-
-- the ``xloil`` Excel layer is not copied; invalid values raise a ValueError
-  listing all valid keys,
-- the fork's ``_qBondPriceType`` / ``QL_BOND_PRICE_TYPE`` are not copied here:
-  that copy maps CLEAN/DIRTY swapped (a bug); the single bond price type
-  converter lives in ``bonds.py``,
-- the fork's ``qQuoteHandle`` converter is not copied: the MCP server builds
-  handles via the ``$call`` wrapper and the plain ``QuoteHandle`` constructor.
+``QL_PILLAR_CHOICE`` maps to ``ql.Pillar`` enums and ``QL_FUTURES_TYPE`` to
+``ql.Futures`` enums. Invalid values raise a ValueError listing all valid
+keys. The bond price type converter lives in ``bonds.py``; quote handles are
+built via the ``$call`` wrapper and the plain ``QuoteHandle`` constructor.
 """
 
 import QuantLib as ql

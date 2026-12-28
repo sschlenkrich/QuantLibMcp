@@ -1,15 +1,12 @@
 """Date, period and enum converters. ISO strings in, ISO strings out.
 
-Adapted from ``quantlib_xloil/date.py`` in the QuantLibXlOil fork
-(https://github.com/sschlenkrich/QuantLibXlOil). Changes vs. the fork:
-
-- Excel serial numbers are replaced by ISO 8601 date strings ("YYYY-MM-DD");
-  ``_qDate`` parses them and ``_xDate`` formats them,
-- the ``xloil`` converter/returner/func decorators (the Excel layer) are not
-  copied; the public wrappers are plain functions,
-- ``QL_BUSINESSDAYCONVENTION`` was added (in the fork it lives in
-  ``calendars.py`` and is imported by ``scheduler.py``),
-- invalid periods raise a ValueError listing accepted notation examples.
+- ``_qDate`` parses ISO 8601 date strings ("YYYY-MM-DD") and ``_xDate``
+  formats them,
+- the public wrappers are plain functions,
+- ``QL_BUSINESSDAYCONVENTION`` lives in this module,
+- invalid periods raise a ValueError listing accepted notation examples,
+- invalid enum values raise a ValueError listing all valid keys; UNKNOWN
+  sentinel keys are kept in the dictionaries but excluded from lookup.
 """
 
 import re

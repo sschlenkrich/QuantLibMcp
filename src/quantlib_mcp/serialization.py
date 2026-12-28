@@ -1,7 +1,7 @@
 """Payload -> QuantLib object conversion (BUILD) and result -> JSON conversion.
 
-QuantLib's SWIG objects have no generic serialise/deserialise framework like
-DiffFusion.jl, and they cannot be pickled. Construction therefore evaluates
+QuantLib's SWIG objects have no generic serialise/deserialise framework and
+cannot be pickled. Construction therefore evaluates
 constructor expressions against the QuantLib module — through an
 AST-whitelist validator, not a raw eval (see resolve_constructor and the
 README security note) — combined with explicit typed wrappers for argument
@@ -31,8 +31,7 @@ values that need conversion:
 - ``{"$protectionside": "BUYER"}``   -> ql.Protection enum
 - ``{"$call": {...payload...}}``     -> nested BUILD (inline object, not stored)
 - ``"{alias}"`` (plain string)       -> object stored under that alias in the
-                                        session repository (reference syntax
-                                        ported from DiffFusionServerMcp.jl)
+                                        session repository
 
 Plain scalars, lists and dicts pass through (recursively converted). The
 ``constructor`` of a payload is either a simple name (resolved as

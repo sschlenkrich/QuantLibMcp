@@ -1,17 +1,14 @@
 """Day-count convention converters.
 
-``QL_DAYCOUNTER`` is copied verbatim from ``quantlib_xloil/daycounters.py``
-in the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil),
-except that the UNKNOWN sentinel maps to ``None``. The dictionary
-intentionally maps three spellings to each counter:
+``QL_DAYCOUNTER`` intentionally maps three spellings to each counter:
 
 - canonical:    ``ACTUAL360``, ``ACTUAL365FIXED``, ``THIRTY360``, ...
 - display names: ``ACTUAL/360``, ``ACTUAL/365 (FIXED)``, ``30/360 (BOND BASIS)``, ...
 - shortcuts:    ``ACT/360``, ``ACT/365``, ``30/360``
 
 Entries are classes or zero-arg lambda factories; ``_qDayCounter`` resolves
-them with ``enum_instance``, which calls the factory. The ``xloil`` Excel
-layer is not copied.
+them with ``enum_instance``, which calls the factory. The UNKNOWN sentinel
+maps to ``None`` and is excluded from lookup.
 """
 
 import QuantLib as ql

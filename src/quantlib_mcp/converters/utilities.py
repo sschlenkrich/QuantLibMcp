@@ -1,15 +1,11 @@
 """Enum and collection conversion helpers.
 
-Adapted from ``quantlib_xloil/utilities.py`` in the QuantLibXlOil fork
-(https://github.com/sschlenkrich/QuantLibXlOil). Changes vs. the fork:
-
-- the numpy dependency and the Excel-specific list helpers were dropped,
-- error messages are self-describing: they enumerate all valid keys of the
-  dictionary (excluding the UNKNOWN sentinel) so an LLM client can
-  self-correct without human help,
-- the UNKNOWN sentinel key is excluded from lookup, so passing "UNKNOWN"
-  raises the same self-describing error instead of returning a sentinel,
-- ``enum_instance`` tolerates non-callable entries (returns them as-is).
+Error messages are self-describing: they enumerate all valid keys of the
+dictionary (excluding the UNKNOWN sentinel) so an LLM client can self-correct
+without human help. The UNKNOWN sentinel key is excluded from lookup, so
+passing "UNKNOWN" raises the same self-describing error instead of returning
+a sentinel. ``enum_instance`` tolerates non-callable entries (returns them
+as-is).
 """
 
 import QuantLib as ql

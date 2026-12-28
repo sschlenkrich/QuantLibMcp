@@ -125,7 +125,7 @@ def test_is_business_day_target():
     assert cal.isBusinessDay(D.qDate("2026-12-28"))  # Monday
 
 
-# --- ported enum converters (fork modules) ---------------------------------
+# --- enum converters ---------------------------------------------------------
 #
 # Each entry: (converter function, valid input, expected value). Instance-
 # returning converters (currencies, FDM scheme descriptions, QD+ iteration
@@ -219,7 +219,7 @@ ENUM_CONVERTER_CASES = [
 
 
 @pytest.mark.parametrize("func,raw,expected", ENUM_CONVERTER_CASES)
-def test_ported_enum_converters(func, raw, expected):
+def test_enum_converters(func, raw, expected):
     assert func(raw) == expected
 
 
@@ -227,20 +227,20 @@ ALL_ENUM_CONVERTERS = sorted({func for func, _, _ in ENUM_CONVERTER_CASES}, key=
 
 
 @pytest.mark.parametrize("func", ALL_ENUM_CONVERTERS)
-def test_ported_enum_converter_errors_are_self_describing(func):
+def test_enum_converter_errors_are_self_describing(func):
     with pytest.raises(ValueError) as excinfo:
         func("DEFINITELY_NOT_A_VALID_VALUE")
     assert "Valid values are" in str(excinfo.value)
 
 
 @pytest.mark.parametrize("func", ALL_ENUM_CONVERTERS)
-def test_ported_enum_converter_rejects_unknown_sentinel(func):
+def test_enum_converter_rejects_unknown_sentinel(func):
     # the UNKNOWN sentinel key is kept in the dictionaries but excluded from lookup
     with pytest.raises(ValueError):
         func("UNKNOWN")
 
 
-# --- ported instance converters ---------------------------------------------
+# --- instance converters ------------------------------------------------------
 
 
 def test_currency_converter():
@@ -271,9 +271,9 @@ def test_qd_fp_iteration_scheme_returns_instance():
 # --- expanded calendar dictionary -------------------------------------------
 
 
-def test_calendar_dictionary_covers_fork_set():
-    # the fork's full set (minus the bespoke/joint class entries) was verified
-    # against the bindings; the MCP dictionary keeps its adaptation aliases too
+def test_calendar_dictionary_is_extensive():
+    # the full calendar set was verified entry-by-entry against the bindings;
+    # the dictionary keeps its adaptation aliases too
     assert len([k for k in CAL.QL_CALENDAR if k != "UNKNOWN"]) > 100
 
 

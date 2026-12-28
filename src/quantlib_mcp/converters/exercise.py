@@ -1,10 +1,8 @@
 """Exercise converters.
 
-``QL_EXERCISE_TYPE`` is copied verbatim from ``quantlib_xloil/exercise.py`` in
-the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
-values raise a ValueError listing all valid keys; the UNKNOWN sentinel key is
-kept but excluded from lookup.
+``QL_EXERCISE_TYPE`` maps exercise-type strings to ``ql.Exercise`` enums.
+Invalid values raise a ValueError listing all valid keys; the UNKNOWN
+sentinel key is kept in the dictionary but excluded from lookup.
 """
 
 import QuantLib as ql

@@ -1,8 +1,6 @@
 """FRA converters.
 
-``QL_POSITION`` is copied verbatim from ``quantlib_xloil/fra.py`` in the
-QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
+``QL_POSITION`` maps position strings to ``ql.Position`` enums. Invalid
 values raise a ValueError listing all valid keys.
 """
 

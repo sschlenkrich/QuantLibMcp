@@ -1,4 +1,4 @@
-"""Server configuration constants (port of DiffFusionServerMcp.jl src/lib/Config.jl)."""
+"""Server configuration constants."""
 
 COPY_OP = "COPY"
 BUILD_OP = "BUILD"

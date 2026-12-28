@@ -1,14 +1,9 @@
 """Term structure converters.
 
-``QL_COMPOUNDING`` is copied verbatim from ``quantlib_xloil/termstructures.py``
-in the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
-values raise a ValueError listing all valid keys. This module now backs the
-``$compounding`` wrapper (previously a 3-entry inline dictionary in
-``serialization.py``; the fork's full dictionary adds COMPOUNDEDTHENSIMPLE
-and SIMPLETHENCOMPOUNDED). The fork's TODO comment suggests moving the
-dictionary to an ``interestrate.py`` module; this copy keeps the fork's
-``termstructures.py`` location.
+``QL_COMPOUNDING`` maps compounding strings to QuantLib compounding enums
+(COMPOUNDED, COMPOUNDEDTHENSIMPLE, CONTINUOUS, SIMPLE, SIMPLETHENCOMPOUNDED).
+Invalid values raise a ValueError listing all valid keys. This module backs
+the ``$compounding`` wrapper.
 """
 
 import QuantLib as ql

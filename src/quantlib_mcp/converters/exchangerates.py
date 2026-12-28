@@ -1,9 +1,8 @@
 """Exchange rate converters.
 
-``QL_EXCHANGE_RATE_TYPE`` is copied verbatim from ``quantlib_xloil/exchangerates.py``
-in the QuantLibXlOil fork (https://github.com/sschlenkrich/QuantLibXlOil).
-Adaptations vs. the fork: the ``xloil`` Excel layer is not copied; invalid
-values raise a ValueError listing all valid keys.
+``QL_EXCHANGE_RATE_TYPE`` maps exchange-rate-type strings to
+``ql.ExchangeRate`` enums. Invalid values raise a ValueError listing all
+valid keys.
 """
 
 import QuantLib as ql

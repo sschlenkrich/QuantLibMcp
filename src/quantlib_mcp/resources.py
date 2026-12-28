@@ -1,4 +1,4 @@
-"""Static MCP resources documenting the repository payload format (port of DiffFusionServerMcp.jl src/resources/Resources.jl and tools/ResourceTools.jl).
+"""Static MCP resources documenting the repository payload format.
 
 Each resource function returns a plain dictionary; server.py serialises them
 to JSON for @mcp.resource registration, and the flag-gated bridge tools
