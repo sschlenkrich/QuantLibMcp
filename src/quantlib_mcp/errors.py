@@ -23,6 +23,7 @@ _ERRORS = {
     "AliasesAndObjectsLengthMismatch": (1013, lambda aliases, objects: f"Length mismatch: {len(aliases)} aliases but {len(objects)} objects."),
     "InvalidRegexPattern": (1014, lambda pattern, error: f"Invalid regex pattern: {pattern}. Error: {error}"),
     "MethodCallError": (1015, lambda alias, method, error: f"Failed to call method '{method}' on object with alias: {alias}. Error: {error}"),
+    "ReservedAlias": (1016, lambda alias: f"Alias starts with the reserved prefix '@': {alias}. Aliases starting with '@' are reserved for objects auto-registered from method-call results; choose a different alias."),
 }
 
 _SUCCESS = {

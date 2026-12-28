@@ -104,7 +104,7 @@ For the HTTP transport, point the client at `http://127.0.0.1:8000/mcp`
 | `post_objects_tool(session_id, aliases, objects, ...)` | Batch post; results per alias |
 | `delete_object_tool(session_id, alias)` | Delete one object |
 | `delete_objects_tool(session_id, aliases)` | Batch delete |
-| `call_method_tool(session_id, alias, method, args?, kwargs?)` | Call a method on a stored object (NPV, delta, discount, adjust, ...); args use the same wrappers/references as BUILD |
+| `call_method_tool(session_id, alias, method, args?, kwargs?)` | Call a method on a stored object (NPV, delta, discount, adjust, ...); args use the same wrappers/references as BUILD. Results: known financial types flattened to data dicts, other owning SWIG objects auto-registered under `@` aliases and returned as `{alias}` references (see *Method-call results*) |
 | `find_constructors(pattern)` | Regex-search public QuantLib constructor names |
 | `explain_constructor(constructor)` | Kind, signature (when available) and docstring of a constructor |
 | `list_resources_tool()` / `get_resource_tool(uri)` | Bridge tools (flag-gated, `config.SERVE_RESOURCE_TOOLS`) exposing the static resources to clients without resource support |
@@ -165,7 +165,48 @@ BUILD payloads look like:
   QuantLib's SWIG objects have no round-trip serialiser like DiffFusion.jl's,
   so the payload **is** the serialised form. Use `call_method_tool` to read
   computed values (dates come back as ISO strings, day counters and
-  calendars as display names).
+  calendars as display names) — see *Method-call results* below.
+
+### Method-call results
+
+`call_method_tool` serializes results through an ordered dispatch
+(`jsonify_result` in `serialization.py`):
+
+1. **Scalars and value types** pass through or convert: dates → ISO strings,
+   periods → notation, day counters/calendars → display names.
+2. **Flattened financial types** — an ordered registry
+   (`_RESULT_FLATTENERS`, most specific first) converts known types to data
+   dicts. Currently the CashFlow family: every CashFlow → `{type, date,
+   amount}`; Coupons (via `ql.as_coupon`) add `rate`, `nominal`,
+   `accrualStartDate`, `accrualEndDate`, `accrualPeriod`, `dayCounter`,
+   `accruedAmount` (at the session's evaluation date); FloatingRateCoupons
+   (via `ql.as_floating_rate_coupon`) add `index`, `fixingDate`,
+   `indexFixing`, `spread`, `gearing`. So `swap.fixedLeg()` returns readable
+   coupon dicts instead of opaque proxies. Field access is defensive:
+   accessors that raise (e.g. `amount()` on a floating coupon with a missing
+   historical fixing) come back as `null` with the reason in an `errors` map
+   — one missing fixing never fails the whole leg. Extending flattening
+   later = appending a registry entry (mind specificity order) plus tests.
+3. **Auto-registration** — any other *owning* QuantLib (SWIG) object in the
+   result is stored in the session repository under a deterministic
+   **`@`-prefixed alias** encoding provenance — `@{parent}.{method}[{index}]`,
+   e.g. `{@ytsh.currentLink}` or `{@swap.someMethod[0]}` — and returned as a
+   `"{alias}"` reference string, immediately usable as an argument or call
+   target like any user alias. Repeat calls overwrite the same aliases
+   (no repository growth). Only owning proxies (`thisown`) are registered:
+   non-owning proxies would dangle if their parent object is deleted.
+   `get_object_tool` on an `@` alias returns `auto: true` plus `origin`
+   metadata (parent, method, index); `list_aliases` shows `@` entries with
+   their typenames; `delete_object_tool` removes them individually.
+4. **Fallback** — non-owning proxies and unknown objects return
+   `{"typename", "repr"}` as before.
+
+Aliases starting with `@` are **reserved**: `post_object_tool` (BUILD and
+COPY, single and batch) rejects them with error 1016 (`ReservedAlias`), so
+`@` aliases always denote system-registered result objects. Note this makes
+method-call results implicitly stateful (registered objects live in the
+session until deleted) — an intentional, documented exception to principle 1
+above, bounded by the deterministic alias scheme.
 
 ### Example workflow (Black-Scholes)
 
@@ -225,7 +266,7 @@ sharing one operations layer. **Ported patterns**:
   see below),
 - `"{alias}"` reference syntax resolved at BUILD time,
 - coded error/success responses with the reference's numbering
-  (1001–1014 + 1015 MethodCallError; 2001/2002/2004), error messages that
+  (1001–1014 + 1015 MethodCallError + 1016 ReservedAlias; 2001/2002/2004), error messages that
   preserve the underlying error and append recovery hints,
 - introspection tools `find_constructors` / `explain_constructor`,
 - static documentation resources plus flag-gated bridge tools
@@ -317,14 +358,17 @@ Python bindings). Deliberately not copied:
 pytest
 ```
 
-295 tests: converter-level tests (ISO round-trips, aliasing, exact 30/360
+316 tests: converter-level tests (ISO round-trips, aliasing, exact 30/360
 year fractions, self-describing errors, ~90 parametrized cases covering
 every ported enum converter plus the instance-returning ones and the
 expanded calendar set), repository/operations unit tests (coded errors
-1001/1003/1004/1007/1011/1013, COPY vs BUILD, override, batch, session
+1001/1003/1004/1007/1011/1013/1016, COPY vs BUILD, override, batch, session
 evaluation-date anchoring), serialization tests (wrappers incl. the ported
 ones, `{alias}` refs, eval constructors incl. `eval_date` and converter
-function calls, result JSON-ification), and component tests walking the
-full Black-Scholes workflow through the tool functions (npv ≈ 10.45 at
-r = 5%, ≈ 9.41 at r = 3%, exact T = 1.0 with a fixed session date) plus
-introspection, resources and bridge tools.
+function calls, result JSON-ification), result-serialization tests (leg
+flattening incl. defensive missing-fixing handling and forecasts, `@`-
+auto-registration incl. determinism, index paths, the `thisown` guard and
+parent-deletion survival, hard `@` reservation, entry metadata), and
+component tests walking the full Black-Scholes workflow through the tool
+functions (npv ≈ 10.45 at r = 5%, ≈ 9.41 at r = 3%, exact T = 1.0 with a
+fixed session date) plus introspection, resources and bridge tools.

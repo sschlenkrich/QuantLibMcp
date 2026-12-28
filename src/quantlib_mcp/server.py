@@ -89,6 +89,10 @@ def delete_session(session_id: str) -> dict:
 def list_aliases(session_id: str) -> dict:
     """List all aliases and their object types in a session repository.
 
+    Objects auto-registered from method-call results appear under their
+    '@'-prefixed aliases (e.g. '@swap.fixedLeg[0]'); fetch one with
+    get_object_tool to read its auto/origin metadata.
+
     Args:
         session_id: the session ID.
     """
@@ -102,7 +106,9 @@ def get_object_tool(session_id: str, alias: str) -> dict:
     Returns the posted payload echo plus the built object's typename
     (QuantLib objects have no round-trip serialiser; the payload is the
     serialised form). Use call_method_tool to read computed values off the
-    stored object.
+    stored object. Objects auto-registered from method-call results
+    ('@'-prefixed aliases) additionally return 'auto': true and 'origin'
+    metadata (parent alias, method, index).
 
     Args:
         session_id: the session ID.
@@ -149,6 +155,9 @@ def post_object_tool(
     references another object in the same session. See the resources
     schema://payload-format, schema://workflow and example://black-scholes
     (via get_resource_tool if your client lacks resource support).
+
+    Aliases starting with '@' are reserved for objects auto-registered from
+    method-call results and are rejected with error 1016 (ReservedAlias).
 
     Args:
         session_id: the session ID.
@@ -226,6 +235,18 @@ def call_method_tool(
     are returned as ISO strings; day counters and calendars as their display
     names. The evaluation date is set to today on every call. Unknown
     methods raise an error listing the object's available attributes.
+
+    Result serialization: CashFlow/Coupon/FloatingRateCoupon results (e.g.
+    swap legs) are flattened to data dicts (date, amount, rate, accrual
+    dates, dayCounter, nominal, index, fixingDate, indexFixing, ...);
+    fields that fail (e.g. a missing historical fixing) come back as null
+    with the reason in an 'errors' map. Any other owning QuantLib object in
+    the result is auto-registered in the session repository under a
+    deterministic '@'-prefixed alias (e.g. '{@ytsh.currentLink}') and
+    returned as a reference string — pass it back as an argument or call
+    target like any other "{alias}" reference; get_object_tool on it returns
+    its auto/origin metadata. Non-owning proxies and unknown objects fall
+    back to {"typename", "repr"}.
 
     Args:
         session_id: the session ID.

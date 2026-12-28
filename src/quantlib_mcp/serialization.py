@@ -117,7 +117,7 @@ from .converters.swap import qMtMCrossCurrencyBasisSwapType, qSwapType
 from .converters.swaption import qCashAnnuityModel, qSettlementMethod, qSettlementType, qSwaptionPriceType
 from .converters.termstructures import qCompounding
 from .converters.volatilities import qBlackVolTimeExtrapolation, qVolatilityType
-from .repository import entry_typename
+from .repository import entry_typename, make_entry
 
 VALUE_WRAPPERS = (
     "$date",
@@ -377,13 +377,149 @@ def build_object(payload, repo, evaluation_date: ql.Date | None = None):
     return target
 
 
-def jsonify_result(value):
+AUTO_ALIAS_PREFIX = "@"
+"""Reserved alias prefix for objects auto-registered from method-call results.
+
+User posts (post_object_tool) reject aliases starting with this prefix
+(ReservedAlias, error 1016), so ``@``-aliases always denote system-registered
+result objects. The alias encodes provenance deterministically:
+``@{parent_alias}.{method}[{index}]`` — repeat calls overwrite the same
+aliases instead of growing the repository.
+"""
+
+
+def _try_field(errors: dict, key: str, fn):
+    """Evaluate fn() defensively; on failure record the reason and return None.
+
+    QuantLib field accessors can raise (e.g. amount()/rate()/indexFixing()
+    on a floating coupon whose historical fixing is missing), so every
+    flattened field goes through here: one missing fixing must not fail the
+    whole result serialization.
+    """
+    try:
+        return fn()
+    except Exception as e:
+        errors[key] = f"{type(e).__name__}: {e}"
+        return None
+
+
+def _cashflow_fields(cf, errors: dict) -> dict:
+    return {
+        "date": _try_field(errors, "date", lambda: xDate(cf.date())),
+        "amount": _try_field(errors, "amount", lambda: float(cf.amount())),
+    }
+
+
+def _coupon_fields(coupon, errors: dict, evaluation_date) -> dict:
+    fields = _cashflow_fields(coupon, errors)
+    fields.update({
+        "rate": _try_field(errors, "rate", lambda: float(coupon.rate())),
+        "nominal": _try_field(errors, "nominal", lambda: float(coupon.nominal())),
+        "accrualStartDate": _try_field(errors, "accrualStartDate", lambda: xDate(coupon.accrualStartDate())),
+        "accrualEndDate": _try_field(errors, "accrualEndDate", lambda: xDate(coupon.accrualEndDate())),
+        "accrualPeriod": _try_field(errors, "accrualPeriod", lambda: float(coupon.accrualPeriod())),
+        "dayCounter": _try_field(errors, "dayCounter", lambda: coupon.dayCounter().name()),
+    })
+    if evaluation_date is not None:
+        fields["accruedAmount"] = _try_field(
+            errors, "accruedAmount", lambda: float(coupon.accruedAmount(evaluation_date))
+        )
+    return fields
+
+
+def _flatten_cashflow(value, evaluation_date):
+    """Flatten a plain ql.CashFlow; None if value is not a CashFlow."""
+    if not isinstance(value, ql.CashFlow):
+        return None
+    errors = {}
+    out = {"type": "CashFlow"}
+    out.update(_cashflow_fields(value, errors))
+    if errors:
+        out["errors"] = errors
+    return out
+
+
+def _flatten_coupon(value, evaluation_date):
+    """Flatten a ql.Coupon (via ql.as_coupon downcast); None if not a coupon.
+
+    Leg elements arrive as base-class CashFlow proxies, so applicability is
+    decided by the downcast, not isinstance. The isinstance guard matters:
+    ql.as_coupon raises TypeError on non-CashFlow objects.
+    """
+    if not isinstance(value, ql.CashFlow):
+        return None
+    coupon = ql.as_coupon(value)
+    if coupon is None:
+        return None
+    errors = {}
+    out = {"type": "Coupon"}
+    out.update(_coupon_fields(coupon, errors, evaluation_date))
+    if errors:
+        out["errors"] = errors
+    return out
+
+
+def _flatten_floating_rate_coupon(value, evaluation_date):
+    """Flatten a ql.FloatingRateCoupon (via downcast); None if not one."""
+    if not isinstance(value, ql.CashFlow):
+        return None
+    frc = ql.as_floating_rate_coupon(value)
+    if frc is None:
+        return None
+    errors = {}
+    out = {"type": "FloatingRateCoupon"}
+    out.update(_coupon_fields(frc, errors, evaluation_date))
+    out.update({
+        "index": _try_field(errors, "index", lambda: frc.index().name()),
+        "fixingDate": _try_field(errors, "fixingDate", lambda: xDate(frc.fixingDate())),
+        "indexFixing": _try_field(errors, "indexFixing", lambda: float(frc.indexFixing())),
+        "spread": _try_field(errors, "spread", lambda: float(frc.spread())),
+        "gearing": _try_field(errors, "gearing", lambda: float(frc.gearing())),
+    })
+    if errors:
+        out["errors"] = errors
+    return out
+
+
+# Ordered result flatteners, most specific first; the first flattener that
+# returns a dict wins. Extending result flattening later = appending an entry
+# here (mind the specificity order) plus tests pinning the output shape.
+_RESULT_FLATTENERS = [
+    ("floating_rate_coupon", _flatten_floating_rate_coupon),
+    ("coupon", _flatten_coupon),
+    ("cashflow", _flatten_cashflow),
+]
+
+
+def _auto_alias(origin: dict, index_path: str) -> str:
+    return f"{AUTO_ALIAS_PREFIX}{origin['parent']}.{origin['method']}{index_path}"
+
+
+def jsonify_result(value, repo=None, evaluation_date=None, origin=None, _index_path=""):
     """Convert a method-call result to a JSON-serialisable value.
 
-    QuantLib dates become ISO strings, periods their notation string, day
-    counters and calendars their display names; unknown objects fall back to
-    a ``{"typename", "repr"}`` dictionary (QuantLib has no round-trip
-    serialiser like DiffFusion.jl's).
+    Resolution order:
+
+    1. scalars pass through; ql.Date -> ISO string, ql.Period -> notation,
+       ql.DayCounter/ql.Calendar -> display name;
+    2. the ``_RESULT_FLATTENERS`` registry flattens known financial types
+       (currently the CashFlow/Coupon/FloatingRateCoupon family) to data
+       dicts — fields are extracted defensively, failures become ``null``
+       plus an ``errors`` map;
+    3. lists/tuples/dicts recurse (container elements get ``[i]``/``[key]``
+       index paths for auto-registration aliases);
+    4. any other QuantLib (SWIG) object is auto-registered in ``repo`` under
+       a deterministic ``@``-prefixed alias and returned as a ``"{alias}"``
+       reference string — but only when ``repo``/``origin`` are given (i.e.
+       inside call_method) and the proxy owns its C++ object (``thisown``);
+       non-owning proxies would dangle if their parent is deleted;
+    5. everything else falls back to ``{"typename", "repr"}``.
+
+    With ``repo=None`` (the default) this is a pure function: no
+    registration happens and step 4 falls through to the fallback.
+    ``evaluation_date`` feeds accruedAmount in coupon flattening;
+    ``origin`` is ``{"parent": alias, "method": method}`` of the call that
+    produced the result.
     """
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
@@ -395,8 +531,37 @@ def jsonify_result(value):
         return value.name()
     if isinstance(value, ql.Calendar):
         return value.name()
+    for _name, flattener in _RESULT_FLATTENERS:
+        flattened = flattener(value, evaluation_date)
+        if flattened is not None:
+            return flattened
     if isinstance(value, (list, tuple)):
-        return [jsonify_result(v) for v in value]
+        return [
+            jsonify_result(v, repo, evaluation_date, origin, f"{_index_path}[{i}]")
+            for i, v in enumerate(value)
+        ]
     if isinstance(value, dict):
-        return {k: jsonify_result(v) for k, v in value.items()}
+        return {
+            k: jsonify_result(v, repo, evaluation_date, origin, f"{_index_path}[{k}]")
+            for k, v in value.items()
+        }
+    if (
+        type(value).__module__.startswith("QuantLib")
+        and repo is not None
+        and origin is not None
+        and getattr(value, "thisown", False)
+    ):
+        alias = _auto_alias(origin, _index_path)
+        repo[alias] = make_entry(
+            value,
+            None,
+            entry_typename(value),
+            auto=True,
+            origin={
+                "parent": origin["parent"],
+                "method": origin["method"],
+                "index": _index_path or None,
+            },
+        )
+        return "{" + alias + "}"
     return {"typename": entry_typename(value), "repr": str(value)}

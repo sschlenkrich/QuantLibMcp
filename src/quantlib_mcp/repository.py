@@ -10,6 +10,9 @@ The global dictionary maps session_id -> session dict with keys:
   JSON value for COPY), ``payload`` (the originally posted JSON payload,
   echoed back by GET since QuantLib objects have no round-trip serialiser
   like DiffFusion.jl's) and ``typename`` (display name of the type).
+  Entries auto-registered from method-call results additionally carry
+  ``auto`` (True) and ``origin`` (parent alias, method, index path) — see
+  serialization.py.
 
 Unlike the reference, repositories start empty: the reference pre-populates
 static DiffFusion objects (booleans, enum values) because its serialisation
@@ -63,8 +66,19 @@ def delete_repository(session_id: str) -> bool:
     return False
 
 
-def make_entry(obj, payload, typename: str) -> dict:
-    return {"object": obj, "payload": payload, "typename": typename}
+def make_entry(obj, payload, typename: str, auto: bool = False, origin: dict | None = None) -> dict:
+    """Create a repository entry.
+
+    ``auto``/``origin`` mark entries registered automatically from
+    method-call results (aliases with the reserved ``@`` prefix); user-posted
+    entries (BUILD/COPY) never carry them.
+    """
+    entry = {"object": obj, "payload": payload, "typename": typename}
+    if auto:
+        entry["auto"] = True
+        if origin is not None:
+            entry["origin"] = origin
+    return entry
 
 
 def entry_typename(obj) -> str:

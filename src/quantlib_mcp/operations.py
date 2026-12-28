@@ -29,7 +29,13 @@ from .repository import (
     repository,
     session_evaluation_date,
 )
-from .serialization import build_object, convert_value, jsonify_result, resolve_constructor
+from .serialization import (
+    AUTO_ALIAS_PREFIX,
+    build_object,
+    convert_value,
+    jsonify_result,
+    resolve_constructor,
+)
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -72,7 +78,12 @@ def _append_constructor_hint(response: dict) -> dict:
 
 
 def list_aliases(session_id: str) -> dict:
-    """Alias -> typename map for a session repository."""
+    """Alias -> typename map for a session repository.
+
+    Auto-registered result objects appear under their ``@``-prefixed aliases
+    (see serialization.AUTO_ALIAS_PREFIX); fetch one with get_object to read
+    its ``auto``/``origin`` metadata.
+    """
     if not has_session(session_id):
         return error_response("UnknownSessionId", session_id)
     repo = repository(session_id)
@@ -85,7 +96,9 @@ def get_object(session_id: str, alias: str) -> dict:
     Returns the posted payload echo plus the built object's typename —
     QuantLib objects have no round-trip serialiser like DiffFusion.jl's, so
     the payload is the serialised form. Use call_method_tool to read
-    computed values off the stored object.
+    computed values off the stored object. Entries auto-registered from
+    method-call results (``@``-prefixed aliases) additionally return their
+    ``auto`` flag and ``origin`` metadata (parent alias, method, index).
     """
     if not has_session(session_id):
         return error_response("UnknownSessionId", session_id)
@@ -93,9 +106,14 @@ def get_object(session_id: str, alias: str) -> dict:
     if alias not in repo:
         return error_response("AliasNotFound", alias, session_id)
     entry = repo[alias]
-    return OrderedDict(
+    result = OrderedDict(
         alias=alias, typename=entry["typename"], payload=entry["payload"]
     )
+    if entry.get("auto"):
+        result["auto"] = True
+        if "origin" in entry:
+            result["origin"] = entry["origin"]
+    return result
 
 
 def get_objects(session_id: str, aliases: list) -> dict:
@@ -127,6 +145,8 @@ def post_object(session_id: str, alias: str, payload, override: bool = True, ope
         return error_response("OperationNotImplemented", operation)
     if not has_session(session_id):
         return error_response("UnknownSessionId", session_id)
+    if isinstance(alias, str) and alias.startswith(AUTO_ALIAS_PREFIX):
+        return error_response("ReservedAlias", alias)
     repo = repository(session_id)
     if not override and alias in repo:
         return error_response("AliasAlreadyExists", alias, session_id)
@@ -189,6 +209,14 @@ def call_method(session_id: str, alias: str, method: str, args: list = None, kwa
     freshly built engine referencing a stored process. Dates in results
     come back as ISO strings. The session's evaluation date is anchored on
     every call.
+
+    Result serialization (see serialization.jsonify_result): known financial
+    types (CashFlow/Coupon/FloatingRateCoupon) are flattened to data dicts;
+    any other owning QuantLib object is auto-registered in the session
+    repository under a deterministic ``@``-prefixed alias and returned as a
+    ``"{alias}"`` reference string, immediately usable as an argument or
+    call target; non-owning proxies and unknown objects fall back to
+    ``{"typename", "repr"}``.
     """
     if not has_session(session_id):
         return error_response("UnknownSessionId", session_id)
@@ -219,7 +247,16 @@ def call_method(session_id: str, alias: str, method: str, args: list = None, kwa
             result = attr(*cargs, **ckwargs)
         except Exception as e:
             return error_response("MethodCallError", alias, method, _error_text(e))
-    return OrderedDict(alias=alias, method=method, result=jsonify_result(result))
+    return OrderedDict(
+        alias=alias,
+        method=method,
+        result=jsonify_result(
+            result,
+            repo=repo,
+            evaluation_date=evaluation_date,
+            origin={"parent": alias, "method": method},
+        ),
+    )
 
 
 # ----------------------------------------------------------------------------
