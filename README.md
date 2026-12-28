@@ -1,5 +1,7 @@
 # QuantLibMcp
 
+[![CI](https://github.com/sschlenkrich/QuantLibMcp/actions/workflows/ci.yml/badge.svg)](https://github.com/sschlenkrich/QuantLibMcp/actions/workflows/ci.yml)
+
 Exposes [QuantLib](https://www.quantlib.org/) to LLM clients via the
 [Model Context Protocol](https://modelcontextprotocol.io) (MCP), using the
 official MCP Python SDK (`FastMCP`). LLM clients create a **session**, post
