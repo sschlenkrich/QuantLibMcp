@@ -57,8 +57,27 @@ boundary as ISO 8601 strings (`"YYYY-MM-DD"`); JSON in, JSON out.
 
 ## Installation
 
+The package is not (yet) published on PyPI, so install directly from the
+GitHub repository — no clone needed:
+
 ```bash
-pip install -e ".[dev]"   # editable install + pytest
+pip install git+https://github.com/sschlenkrich/QuantLibMcp.git
+```
+
+This builds and installs the package plus the `quantlib-mcp` and
+`quantlib-mcp-http` entry points. It always installs the default branch
+head; once releases are tagged, pin to a tag for reproducibility:
+
+```bash
+pip install git+https://github.com/sschlenkrich/QuantLibMcp.git@v0.1.0
+```
+
+For development (editable install + pytest), clone first:
+
+```bash
+git clone https://github.com/sschlenkrich/QuantLibMcp.git
+cd QuantLibMcp
+pip install -e ".[dev]"
 ```
 
 Requires Python >= 3.10. Dependencies: `QuantLib>=1.36`, `mcp[cli]>=1.2,<2`.
